@@ -3,22 +3,21 @@
 /*
  * Creates or deletes a WPS object on behalf of an RPM package.
  *
- * Usage: wps-object /create PACKAGE[:EVR] OBJECTID SPECIFICATION
- *        wps-object /create PACKAGE[:EVR] OBJECTID:SPECIFICATION
- *        wps-object /create PACKAGE[:EVR] < FILE
- *        wps-object /delete PACKAGE[:EVR] OBJECTID
- *        wps-object /delete PACKAGE[:EVR] < FILE
- *        wps-object /deleteall PACKAGE[:EVR]
- *        wps-object /recreateall PACKAGE[:EVR]
+ * Usage: wps-object /create PACKAGE:EVR OBJECTID SPECIFICATION
+ *        wps-object /create PACKAGE:EVR OBJECTID:SPECIFICATION
+ *        wps-object /create PACKAGE:EVR < FILE
+ *        wps-object /delete PACKAGE:EVR OBJECTID
+ *        wps-object /delete PACKAGE:EVR < FILE
+ *        wps-object /deleteall PACKAGE:EVR
+ *        wps-object /recreateall PACKAGE:EVR
  *        wps-object /setdata NAME SETUP
  *        wps-object /move NAME DESTINATION
  *        wps-object /construct SPECIFICATION
  *        wps-object /destroy NAME
  *
  * PACKAGE is a name of the RPM package. EVR is an [epoch:]version[-release] or
- * [epoch@]version[-release] of the package. A missing EVR indicates a legacy
- * package without EVR information (new-style RPM packages always supply EVR).
- * See also the COMPATIBILITY NOTE below.
+ * [epoch@]version[-release] of the package. See also the COMPATIBILITY NOTE
+ * below.
  *
  * OBJECTID is an object identifier (w/o angle brackets). SPECIFICATION is a
  * string that describes the properties of the object to create and has the
@@ -104,19 +103,32 @@
  * to the WPS. Ordinary TITLE values are passed as is and leave .LONGNAME
  * untouched.
  *
- * COMPATIBILITY NOTE. Packages without EVR are still supported, but /deleteall
- * should not be used for them in upgrade or downgrade scenarios. If the object
- * set of a version being installed differs from the object set of a version
- * being removed, wps-object doesn't know which object entry belongs to which
- * version, and /deleteall may delete all objects added by the installed
- * version but missing in the removed version. In such cases, either save the
- * removed version's object set first and call /delete for all of them manually
- * after all /create calls for the installed package, or call /deleteall
- * *before* making any such /create calls.
+ * COMPATIBILITY NOTE. When the script is run as `wps-object`, it enables
+ * legacy mode. In this mode:
+ *
+ * - PACKAGE must be given without :EVR and /deleteall should not be used in
+ *   package upgrade or downgrade scenarios. If the object set of a version
+ *   being installed differs from the object set of a version being removed,
+ *   wps-object doesn't know which object entry belongs to which version, and
+ *   /deleteall may delete all objects added by the installed version but
+ *   missing in the removed version. In such cases, either save the removed
+ *   version's object set first and call /delete for each of the objects
+ *   manually after all /create calls for the installed package, or call
+ *   /deleteall *before* making any such /create calls.
+ *
+ * - /setdata, /move, /construct and /destroy commands are not available, and
+ *   .LONGNAME for WPShadow is not processed. Also, any attempt to create or
+ *   delete objects having IDs beginning with 'WP_BWW' (or using these IDs as
+ *   shadow targets) will skip actual object creation or destruction, but will
+ *   perform normal reference counting. Using <WP_BWWAPPS> as the destination
+ *   will create objects in <RPM_APPS> (using any other ID beginning with
+ *   'WP_BWW' as the destination will be ignored with a warning). This allows
+ *   old RPM files to create their WPS objects in the new location without
+ *   rebuilding them.
  *
  * Author: Dmitrii Kuminov <coding@dmik.org>
  *
- * Version: Next
+ * Version: 2.0 - 2026-11-27
  * - Fix file I/O error handling and brush up error messages.
  * - Skip WPS object creation if CONFIG.SYS UNIXROOT mismatches environment.
  * - Add logging to /var/log/wps-object.log.
@@ -126,6 +138,7 @@
  * - Add package EVR support to properly handle upgrades and downgrades.
  * - Support setting .LONGNAME for WPShadow on regular files.
  * - Add /setdata command, /move, /construct and /destroy commands.
+ * - Add legacy v1 mode, WP_BWW* to RPM_* object migration support.
  *
  * Version: 1.1 - 2017-02-09
  * - Fix object deletion (wrong hash map indexing).
@@ -164,6 +177,7 @@ G.ValidPkgEVRChars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345
 
 G.UX = ''
 G.SkipWPS = 0
+G.IsV1 = 0
 
 /*------------------------------------------------------------------------------
 startup + main + termination
@@ -175,6 +189,15 @@ if (RxFuncQuery('SysLoadFuncs')) then do
     call SysLoadFuncs
 end
 
+/* get the compatibility flag from the script name */
+parse upper source . . aSource
+aSource = FixPath(aSource)
+i = lastpos('\', aSource)
+if (i > 0) then aSource = substr(aSource, i + 1)
+parse var aSource aSource'.'.
+if (aSource == 'WPS-OBJECT') then G.IsV1 = 1
+
+/* parse arguments */
 parse arg aArgs
 call TokenizeString aArgs, 'G.Args'
 
@@ -229,9 +252,10 @@ Main: procedure expose (Globals)
         when (cmd == '/DELETE') then cmd = 'D'
         when (cmd == '/DELETEALL') then cmd = 'DA'
         when (cmd == '/RECREATEALL') then cmd = 'RA'
-        when (cmd == '/SETDATA') then cmd = 'SD'
-        when (cmd == '/MOVE') then cmd = 'MV'
-        when (cmd == '/DESTROY') then cmd = 'DT'
+        when (\G.IsV1 & cmd == '/SETDATA') then cmd = 'SD'
+        when (\G.IsV1 & cmd == '/MOVE') then cmd = 'MV'
+        when (\G.IsV1 & cmd == '/CONSTRUCT') then cmd = 'CO'
+        when (\G.IsV1 & cmd == '/DESTROY') then cmd = 'DT'
         otherwise
             call ErrorExit 'Invalid command "'G.Args.1'"'
     end
@@ -380,10 +404,13 @@ Main: procedure expose (Globals)
         call charout G.ObjectRefsFile
     end
 
-    parse var pkg pkg':'pkgEvr
-    pkgEvr = translate(pkgEvr, '@', ':')
-    if (pkgEvr \== '' & verify(pkgEvr, G.ValidPkgEVRChars) > 0) then do
-        call ErrorExit 'Invalid package EVR "'pkgEvr'"'
+    pkgEvr = ''
+    if (\G.IsV1) then do
+        parse var pkg pkg':'pkgEvr
+        pkgEvr = translate(pkgEvr, '@', ':')
+        if (pkgEvr \== '' & verify(pkgEvr, G.ValidPkgEVRChars) > 0) then do
+            call ErrorExit 'Invalid package EVR "'pkgEvr'"'
+        end
     end
 
     G.PackageName = pkg
@@ -603,9 +630,10 @@ CreateObject: procedure expose (Globals)
     if (option == '') then option = 'U' /* Update by default */
 
     objIndex = pos('<'aID'>', G.ObjectRefs)
+    skipped = 0
 
     if (\G.SkipWPS) then do
-        if (longNameEA > 0) then do
+        if (\G.IsV1 & longNameEA > 0) then do
             /* Set .LONGNAME for the WPShadow target before creating the object
              * so that WPS will pick up the new value right away */
             ea = '' /* remove */
@@ -619,13 +647,30 @@ CreateObject: procedure expose (Globals)
             if (rc \= 0) then
                 call Warning shadowPath': Failed to set .LONGNAME: Error 'rc
         end
-        rc = SysCreateObject(class, title, location, setup, option)
         if (objIndex == 0) then mode = 'CREATE'
         else mode = 'UPDATE'
-        call Log mode' 'G.PackageName':'aEVR class'|'title'|'location'|'setup'|'option' = 'rc
-        if (rc \= 1) then
-            /* Assume the object is not there, return before referencing */
-            return Error('Failed to create object <'aID'> with specification "'aSpec'"')
+        pkgEvr = G.PackageName':'aEVR
+        if (G.IsV1) then do
+            legacyObj = left(aID, 6) == 'WP_BWW' | left(shadowPath, 7) == '<WP_BWW'
+            legacyLoc = left(location, 7) == '<WP_BWW' & location \== '<WP_BWWAPPS>'
+            if (legacyObj | legacyLoc) then do
+                skipped = 1
+                call Log mode pkgEvr class'|'title'|'location'|'setup'|'option' -> SKIPPED'
+                if (legacyLoc & \legacyObj) then
+                    call Warning 'Ignored legacy location: 'location
+            end
+        end
+        if (\skipped) then do
+            if (G.IsV1 & location == '<WP_BWWAPPS>') then do
+                call Log mode pkgEvr 'LOCATION 'location' -> <RPM_APPS>'
+                location = '<RPM_APPS>'
+            end
+            rc = SysCreateObject(class, title, location, setup, option)
+            call Log mode pkgEvr class'|'title'|'location'|'setup'|'option' = 'rc
+            if (rc \= 1) then
+                /* Assume the object is not there, return before referencing */
+                return Error('Failed to create object <'aID'> with specification "'aSpec'"')
+        end
     end
 
     if (aNoRefs == 1) then
@@ -662,7 +707,7 @@ CreateObject: procedure expose (Globals)
             G.ObjectRefs = G.ObjectRefs'<'aID'>1'
             G.ObjectRefs.!modified = 1
             /* mark as a candidate for undoing creation on failure */
-            G.UndoCreateID = aID
+            if (\skipped) then G.UndoCreateID = aID
         end
         else do
             /* existing object */
@@ -750,11 +795,18 @@ DeleteObject: procedure expose (Globals)
                     G.ObjectRefs = insert('<'aID'>'refcnt, G.ObjectRefs, i - 1)
                 end
                 else if (\G.SkipWPS) then do
-                    rc = SysDestroyObject('<'aID'>')
-                    call Log 'DELETE 'G.PackageName':'aEVR' 'aID' = 'rc
-                    if (rc \== 1) then
-                        /* Assume the object is not there, go on to dereference */
-                        call Warning 'Failed to delete object <'aID'>'
+                    if (G.IsV1 & left(aID, 6) == 'WP_BWW') then
+                        call Log 'DELETE 'G.PackageName':'aEVR' 'aID' -> SKIPPED'
+                    else do
+                        rc = SysDestroyObject('<'aID'>')
+                        call Log 'DELETE 'G.PackageName':'aEVR' 'aID' = 'rc
+                        if (rc \== 1) then do
+                            /* Failed, but check if the object is really gone */
+                            rc = SysSetObjectData('<'aID'>', '')
+                            if (rc == 1) then /* still there, warn */
+                                call Warning 'Failed to delete object <'aID'>'
+                        end
+                    end
                 end
                 G.ObjectRefs.!modified = 1
                 ok = 1
