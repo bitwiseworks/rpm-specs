@@ -12,8 +12,6 @@ BuildArch: noarch
 %global rpmver_min 4.15.1-10
 Requires: rpm >= %{rpmver_min}
 
-Requires: cube
-
 Provides: system-rpm-config = %{version}-%{release}
 
 # As we integrated the wpi4rpm rpm here, obsolete the old package
@@ -22,6 +20,9 @@ Provides:  wpi4rpm = 0.9.8
 
 # We use package_name etc.
 BuildFeatures: package-context
+
+# os2_realpath2* macro dependency
+Requires: %{_bindir}/realpath2.exe
 
 # Current wps-object version installed by the spec
 %global wps_object_ver wps-object-2
@@ -66,6 +67,7 @@ Source17: wps_object.attr
 Source18: wps-manifest-deps
 Source19: folder.ico
 Source20: folder-open.ico
+Source21: cube-wrapper
 
 # This is necessary due to a silly "Provides: os2-rpm" in os2-rpm-build-0-1
 Conflicts: os2-rpm-build <= 0-1
@@ -73,6 +75,20 @@ Conflicts: os2-rpm-build <= 0-1
 %description
 OS/2 specific RPM macros and scripts necessary to install RPM packages on
 the OS/2 operating system.
+
+%package cube
+Summary: OS/2 specific RPM macros and scripts to manage config files with CUBE
+Requires: %{name} = %{version}-%{release}
+Requires: cube >= 3.1
+# For cube-wrapper script runtime dependencies
+Requires: coreutils
+Requires: %{_bindir}/realpath2.exe
+# Mark as a replacement for older os2-rpm which provided CUBE
+Obsoletes: %{name} < 3
+
+%description cube
+OS/2 specific RPM macros and scripts necessary to change OS/2 configuration
+files with CUBE from RPM packages.
 
 %package build
 Summary: OS/2 specific RPM macros and scripts to build RPM packages
@@ -150,7 +166,7 @@ done
 %{__install} -p -m 644 macros.os2 %{buildroot}%{_rpmconfigdir_os2}/macros
 %{__install} -p -m 755 -t %{buildroot}%{_rpmconfigdir_os2} \
   brp-strip-os2 find-legacy-runtime.sh wps-prepare-manifests wps-migrate-statedir \
-  wps-manifest-triggers wps-manifest-deps
+  wps-manifest-triggers wps-manifest-deps cube-wrapper
 %{__install} -D -p -m 644 -t %{buildroot}%{_fileattrsdir} wps_object.attr
 
 %{__mkdir_p} %{buildroot}%{_rpmmacrodir}
@@ -205,7 +221,9 @@ UNIXROOT=$(%{_bindir}/realpath2.exe /@unixroot) %{_rpmconfigdir_os2}/wps-object.
 %{os2_icondir}/%{name}
 %{_rpmconfigdir_os2}/wps-migrate-statedir
 %{_rpmconfigdir_os2}/wps-manifest-triggers
-%{_rpmmacrodir}/macros.cfg
+
+%files cube
+%{_rpmconfigdir_os2}/cube-wrapper
 
 %files build
 %{_rpmconfigdir_os2}/brp-strip-os2
@@ -219,6 +237,7 @@ UNIXROOT=$(%{_bindir}/realpath2.exe /@unixroot) %{_rpmconfigdir_os2}/wps-object.
 %{_rpmmacrodir}/macros.perl-srpm
 %{_rpmmacrodir}/macros.wps
 %{_rpmmacrodir}/macros.wps-pkg
+%{_rpmmacrodir}/macros.cfg
 
 #------------------------------------------------------------------------
 # New WPS object support begin
@@ -391,7 +410,9 @@ fi
 - Use _rpmmacrodir for macros.d location
 - Set _readonly_docfiles to 1 on OS/2
 - Add _safe_macro_name, _error_loc, _main_evr and _evr_cmp and _shescape macros
-- Move macros.wps to os2-rpm-build (not a runtime dependency)
+- Add __realpath2 and os2_realpath2* macros
+- Add _os2_drive, _os2_os2dir, _os2_sysdir, _os2_sysconfig macros
+- Move macros.wps and macros.cfg to os2-rpm-build (not a runtime dependency)
 - Update wps-object to v2.0
 - Add wps_object_delete_batch and wps_object_setdata macros
 - Update wps_object_ macro documentation
@@ -402,6 +423,9 @@ fi
 - Add os2_icondir macro for apps and WPS objects (/usr/share/os2/icons)
 - Provide RPM_APPS WPS object, create doc and licenses dir shadows
 - Provide virtual os2-rpm-wps package
+- Add cube sub-package:
+- - Require cube >= 3.1
+- - Add cube-wrapper, cube_begin, cube_end and __cube macros, remove cube macro
 
 * Mon Oct 26 2026 Dmitrii Kuminov <coding@dmik.org> 2-2
 - Add 'rsync' and 'dir' SCM types, fix SCM type validity checks

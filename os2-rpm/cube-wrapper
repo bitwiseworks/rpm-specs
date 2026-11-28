@@ -1,0 +1,206 @@
+#!/@unixroot/usr/bin/sh
+
+#
+# Call cube with a procedure file composed of lines written to stdin
+#
+# Usage: cube-wrapper TARGET [BACKUP] [(OPTIONS]
+#
+# The first '#' in BACKUP is replaced with the current timestamp in the format
+# YYMMDD-HHMMSS. If no BACKUP is given, no backup file is created.
+# Existing backups are preserved by adding .0 through .100 before the final
+# extension, or at the end if there is no extension. Fails if all names exist.
+#
+# If OPTIONS is given, it must start with '('. The STATUS option is always
+# implied, and it is an error to use the CHECK option.
+#
+# For each input line, text within '((' and '))' is treated as a path. Absolute
+# paths are replaced with the result of `realpath2`. In relative paths, only
+# forward slashes are replaced with backslashes. '((' and '))' are always
+# removed and cannot be nested.
+#
+# If TARGET is changed, a message is printed to stdout. Errors are printed to
+# stderr.
+#
+# CUBE is skipped with a warning when UNIXROOT differs from the value in the
+# real boot drive's CONFIG.SYS (for example, under rpm --root or yum
+# --installroot).
+#
+# Exits codes:
+#
+#   0 - no changes in TARGET, no BACKUP created
+#   1 - error, BACKUP created (if given)
+#   2 - TARGET changed, BACKUP created (if given)
+#   3 - error creating BACKUP (if given)
+#
+
+set -ef
+
+cp="/@unixroot/usr/bin/cp"
+date="/@unixroot/usr/bin/date"
+mktemp="/@unixroot/usr/bin/mktemp"
+rm="/@unixroot/usr/bin/rm"
+realpath2="/@unixroot/usr/bin/realpath2.exe"
+cube="/@unixroot/usr/bin/cube.exe"
+
+die()
+{
+  printf '%s: ERROR: %s\n' "${0##*/}" "$1" >&2
+  exit 1
+}
+
+warn()
+{
+  printf '%s: WARNING: %s\n' "${0##*/}" "$1"
+}
+
+# Setup exit status overrides according to the header
+rc=
+backup_created=
+trap 'rc=${rc:-1}; [ -z "$BACKUP" ] || [ -n "$backup_created" ] || rc=3; exit "$rc"' EXIT
+
+TARGET="$1"
+BACKUP="$2"
+OPTIONS="$3"
+
+invalid_args=1
+while [ $# != 0 ]; do
+  case "$BACKUP" in
+    '('*)
+      [ $# = 2 ] || break
+      OPTIONS=$BACKUP
+      BACKUP=
+      ;;
+  esac
+  case "$OPTIONS" in
+    '') [ $# = 1 ] || [ $# = 2 ] || break ;;
+    '('*)
+      [ $# = 2 ] || [ $# = 3 ] || break
+      OPTIONS=${OPTIONS#'('}
+      ;;
+    *) break ;;
+  esac
+  case " $OPTIONS " in
+    *[[:space:]][Cc][Hh][Ee][Cc][Kk][[:space:]]*) break ;;
+  esac
+  OPTIONS="STATUS $OPTIONS"
+  invalid_args=
+  break
+done
+[ -n "$TARGET" ] && [ -z "$invalid_args" ] || die "Invalid arguments: $*"
+
+# Match the real machine's UNIXROOT before resolving paths or writing files.
+config_sys=$("$realpath2" /@system_drive/config.sys)
+config_ux=
+if [ -f "$config_sys" ]; then
+  while read -r config_cmd config_value || [ -n "$config_cmd$config_value" ]; do
+    case "$config_cmd" in
+      [Ss][Ee][Tt])
+        case "$config_value" in *=*) ;; *) continue ;; esac
+        config_var=${config_value%%=*}
+        config_var=${config_var%"${config_var##*[![:space:]]}"}
+        case "$config_var" in
+          [Uu][Nn][Ii][Xx][Rr][Oo][Oo][Tt]) config_ux=${config_value#*=} ;;
+        esac
+        ;;
+    esac
+  done < "$config_sys"
+fi
+config_ux=${config_ux#"${config_ux%%[![:space:]]*}"}
+config_ux=${config_ux%"${config_ux##*[![:space:]]}"}
+if [ -n "$config_ux" ]; then
+  # NOTE: Enforce trailing slash for bare drive letters for realpath2
+  config_ux=$("$realpath2" "$config_ux"/) || config_ux=
+fi
+real_ux=$("$realpath2" /@unixroot)
+if [ -z "$config_ux" ] || [ "$config_ux" != "$real_ux" ]; then
+  warn "UNIXROOT in '$config_sys' does not match '$real_ux'"
+  warn "Skipping '$TARGET' modification"
+  # Exit with no modifications, no backup
+  rc=0; BACKUP=
+  exit
+fi
+
+if [ -n "$BACKUP" ]; then
+  case "$BACKUP" in
+    *'#'*) BACKUP="${BACKUP%%'#'*}$("$date" +%y%m%d-%H%M%S)${BACKUP#*'#'}" ;;
+  esac
+  backup_base=$BACKUP
+  backup_ext=
+  case "${BACKUP##*[\\/]}" in
+    *.*)
+      backup_base=${BACKUP%.*}
+      backup_ext=.${BACKUP##*.}
+      ;;
+  esac
+  backup_n=0
+  while [ -e "$BACKUP" ] || [ -L "$BACKUP" ]; do
+    [ "$backup_n" -le 100 ] || die "No unused backup name for '$backup_base$backup_ext'"
+    BACKUP=$backup_base.$backup_n$backup_ext
+    backup_n=$((backup_n + 1))
+  done
+  "$cp" -aL "$TARGET" "$BACKUP"
+  backup_created=1
+  BACKUP=$("$realpath2" "$BACKUP")
+fi
+
+PROC=$("$mktemp" "${TMPDIR:-/tmp}/cube-wrapper.XXXXXX")
+
+while IFS= read -r line || [ -n "$line" ]; do
+  rest=$line
+  line=
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      *'(('*'))'*)
+        line=$line${rest%%'(('*} # first *
+        rest=${rest#*'(('} # second * and ))*
+        inner=${rest%%'))'*} # second *
+        rest=${rest#"$inner"'))'} # third *
+        case "$inner" in
+          [A-Za-z]':'[/\\]*|[/\\]*) line=$line$("$realpath2" "$inner") ;;
+          *)
+            while [ -n "$inner" ]; do
+              case "$inner" in
+                *'/'*)
+                  line=$line${inner%%'/'*}"\\"
+                  inner=${inner#*'/'}
+                  ;;
+                *)
+                  line=$line$inner
+                  inner=
+                  ;;
+              esac
+            done
+          ;;
+        esac
+        ;;
+      *)
+        line=$line$rest
+        rest=
+        ;;
+    esac
+  done
+  printf '%s\n' "$line" >>"$PROC"
+done
+
+PROC=$("$realpath2" "$PROC")
+TARGET=$("$realpath2" "$TARGET")
+
+rc=0
+# shellcheck disable=SC2086
+result=$("$cube" "$PROC" "$TARGET" \($OPTIONS 2>&1) || rc=$?
+
+if [ "$rc" = 0 ]; then # No changes
+  if [ -n "$BACKUP" ]; then
+    "$rm" -f "$BACKUP" || rc=1
+  fi
+elif [ "$rc" != 2 ]; then # Error
+  rc=1
+  die "$cube:
+$result"
+else
+  printf '%s\n' "NOTE: File '$TARGET' has been modified"
+  [ -z "$BACKUP" ] || printf '%s\n' "(backed up as '$BACKUP')"
+fi
+
+"$rm" -f "$PROC" || :
+exit $rc

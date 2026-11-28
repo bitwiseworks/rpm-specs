@@ -13,6 +13,22 @@
 # Order: TMPDIR, TMP (where /tmp is rewritten to), TEMP, /var/tmp
 %_tmppath %os2_fwdslashes %{lua:print(os.getenv("TMPDIR") or os.getenv("TMP") or os.getenv("TEMP") or rpm.expand("%{_var}/tmp"))}
 
+# OS/2 boot drive's root dir
+%_os2_drive /@system_drive
+
+# OS/2 classic system dir (OS2 dir on boot drive)
+%_os2_os2dir /@system_root
+
+# OS/2 extended system dir (sys dir on boot drive)
+%_os2_sysdir %{_os2_drive}/sys
+
+# OS/2 system config file (config.sys on boot drive)
+%_os2_sysconfig %{_os2_drive}/config.sys
+
+# OS/2-specific programs
+%__realpath2 %{_bindir}/realpath2.exe
+%__cube %{_bindir}/cube.exe
+
 #------------------------------------------------------------------------------
 # Extensions for default macros
 
@@ -161,8 +177,36 @@ EOF\
 # Converts back slashes to forward slashes.
 %os2_fwdslashes() %{lua: print((string.gsub(rpm.expand("%{?**}"), "\\\\", "/")))}
 
-# Converts forward lashes to back slashes.
+# Converts forward slashes to back slashes.
 %os2_backslashes() %{lua: print((string.gsub(rpm.expand("%{?**}"), "/", "\\\\")))}
+
+# Returns a native path (backslashes), not safe for install-time scriptlets
+%os2_realpath2() %(%{__realpath2} %{_shescape %{quote:%{?*}}})
+
+# Returns a native path (forward slashes), not safe for install-time scriptlets
+%os2_realpath2f() %(%{__realpath2} -U %{_shescape %{quote:%{?*}}})
+
+# Returns a native path (backslashes), for install-time scriptlets only
+%os2_realpath2p() $(%{__realpath2} %{_shescape %{quote:%{?*}}})
+
+# Returns a native path (forward slashes), for install-time scriptlets only
+%os2_realpath2pf() $(%{__realpath2} -U %{_shescape %{quote:%{?*}}})
+
+#------------------------------------------------------------------------------
+# DEPRECATED compatibility macros for Unix <-> native DOS (OS/2) path conversion
+#
+# These macros should not be used in new specs. They are normally expanded on
+# the build machine and reflect its paths that may differ from the machine where
+# packages are installed when these macros are used in install-time scriptlets.
+# All of them (except %os2_dos_path) require -e scriptlet option and deferred
+# expansion via %%{...} to produce correct install-time values and -e should be
+# generally avoided (see https://github.com/bitwiseworks/rpm-specs/issues/25).
+#
+# Instead, use direct Unix paths (e.g. /@unixroot/something) with kLIBC-based
+# tools - they will expand correctly both at build time and at install time. To
+# pass a path to a native OS/2 tool, use %{os2_realpath2 PATH} from build-time
+# scriptlets, or %{os2_realpath2p PATH} from install-time scriptlets (and
+# $(realpath2 PATH) from external Posix shell scripts).
 
 # Converts a Unix path to a DOS path (backward slashes) replacing /@unixroot
 # with %UNIXROOT% if it starts the path. Note that if %UNIXROOT% per se contains
@@ -187,9 +231,9 @@ EOF\
 }
 
 # Expands /@unixroot to the current value of UNIXROOT if it starts the path
-# and converts all slashes to forward ones. If you need no fowrard slashes and
+# and converts all slashes to forward ones. If you need no forward slashes and
 # using of %UNIXROOT% instead of the real value is fine, use os2_dos_path as
-# it doesn't reqire -e (see below). Several paths separated by ';' may be
+# it doesn't require -e (see above). Several paths separated by ';' may be
 # given to handle them at once (useful for PATH-like env.vars).
 # NOTE: Don't use in install-time scriptlets unless with -e and as %%{...}.
 %os2_expand_unixroot() %{lua:
@@ -221,9 +265,13 @@ EOF\
 # NOTE: Don't use in install-time scriptlets unless with -e and as %%{...}.
 %os2_unixroot_path() %{os2_backslashes %{os2_expand_unixroot /@unixroot}}
 
-# OS/2 boot drive.
+# OS/2 boot drive (w/o trailing slash)
 # NOTE: Don't use in install-time scriptlets unless with -e and as %%{...}.
 %os2_boot_drive %(%{_rpmconfigdir_os2}/getbootdrive.exe)
+
+# Native path to active CONFIG.SYS
+# NOTE: Don't use in install-time scriptlets unless with -e and as %%{...}.
+%os2_config_sys	%{os2_realpath2 /@system_drive/config.sys}
 
 #------------------------------------------------------------------------------
 # Macros needed at package creation time
