@@ -1,0 +1,32 @@
+#!/@unixroot/usr/bin/sh
+
+# RPM supplies BUILDROOT manifest filenames on stdin.
+set -e
+
+awk=/@unixroot/usr/bin/awk
+
+case "$1" in
+  --provides|--requires) ;;
+  *) printf 'Usage: wps-manifest-deps --provides|--requires\n' >&2; exit 1 ;;
+esac
+
+while IFS= read -r manifest; do
+  # shellcheck disable=SC2016
+  "$awk" -v mode="$1" '
+    {
+      sub(/\r$/, "")
+      separator = index($0, ":")
+      if (separator < 2)
+        next
+
+      if (mode == "--provides") {
+        print "wps_object(" substr($0, 1, separator - 1) ")"
+      } else {
+        split(substr($0, separator + 1), spec, "[|]")
+        location = spec[3]
+        if (location ~ /^<[^<>]+>$/)
+          print "wps_object(" substr(location, 2, length(location) - 2) ")"
+      }
+    }
+  ' < "$manifest"
+done

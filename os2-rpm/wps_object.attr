@@ -1,0 +1,3 @@
+%__wps_object_path     ^%{os2_wps_manifestdir}/[^/]+[.]wps-obj$
+%__wps_object_provides %{_rpmconfigdir_os2}/wps-manifest-deps --provides
+%__wps_object_requires %{_rpmconfigdir_os2}/wps-manifest-deps --requires

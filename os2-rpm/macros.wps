@@ -1,11 +1,21 @@
 #------------------------------------------------------------------------
 # Macros to handle creation/deletion of WPS objects from %post* sections.
+#
+# Note that these are "low level" macros allowing arbitrary WPS object creation.
+# For application packages, it is recommended to use %wps_pkg_ macros that allow
+# to create package-specific folders and objects in these folders in a more
+# structured way that requires less manual work and also brings automatic RPM
+# dependency handling for WPS objects (e.g. shared folders). See macros.wps-pkg
+# for details.
+#
 # There are four single macros:
 #
 # %wps_object_create OBJECTID:SPECIFICATION
-# %wps_object_create_batch < FILE
+# %wps_object_create_batch FILE
 # %wps_object_delete OBJECTID
+# %wps_object_delete_batch FILE
 # %wps_object_delete_all
+# %wps_object_setdata NAME SETUP
 #
 # And a pair of begin-end macros:
 #
@@ -15,98 +25,206 @@
 # ...
 # %wps_object_create_end
 #
-# All macros (except %wps_object_create_end) accept the -n option that
-# specifies the full package name (defaults to %{name}). The -n option
-# must be always used for subpackages as there is no way to detect the
-# subpackage name automatically.
-#
-# OBJECTID is an object identifier (w/o angle brackets). SPECIFICATION is
-# a string that describes the properties of the object to create and has
-# the following format:
+# OBJECTID is an object identifier (w/o angle brackets). SPECIFICATION is a
+# string that describes the properties of the object to create and has the
+# following format:
 #
 #   CLASSNAME|TITLE|LOCATION[|SETUP[|OPTION]]
 #
-# Each component of this format string directly corresponds to the
-# respective argument of the SysCreateObject REXX function. Refer to
-# to the REXX reference manual for details.. Note that when OPTION is not
-# specified, U (update) mode is used by default.
+# Each component of this format string directly corresponds to the respective
+# argument of the SysCreateObject Object REXX function. Refer to the Object REXX
+# reference manual for details. Note that when OPTION is not specified, U
+# (update) mode is used by default.
 #
-# FILE is a text file used to create multiple objects at once: each line
-# in this file is an object ID followed by the specification (as described
-# above except that no quotes needed), like this:
+# Use %{quote:VALUE} for any argument or its part that contains spaces.
+#
+# FILE is a text file used to create multiple objects at once: each line in this
+# file is an object ID followed by the specification (as described above except
+# that no quotes needed), like this:
 #
 #   OBJECTID:SPECIFICATION
 #
-# The pair of begin-end macrs serves for the same purpose but doesn't require
+# The pair of begin-end macros serves for the same purpose but doesn't require
 # an external file (see below for an example).
 #
-# The indirect FILE or begin-end form is preferred and even required if one
-# of the object parameters contains a double forward slash (e.g. 'http://foo')
-# because otherwise the Classic REXX interpreter will treat it as a start of
-# the comment block and fail.
-#
-# Note that RPM tracks reference counting for each created object so you
-# may e.g. share a single WPS folder among several packages -- by creating a
-# folder with the same object ID in each package's %post section and
-# deleting it in its %postun section -- the folder will be actually removed
-# from the desktop only when the last package that creates it gets
-# uninstalled.
-#
-# Note also that each object is automatically associated with the package
-# it is created for so that %wps_object_delete_all knows what objects
-# to delete when you call it from %postun.
+# The indirect FILE or begin-end form is preferred and even required if one of
+# the object parameters contains a double forward slash (e.g. 'http://foo')
+# because otherwise the REXX interpreter will treat it as a start of the comment
+# block and fail.
 #
 # Some object parameters (the LOCATION string or parts of the SETUP string such
-# as EXENAME) require valid OS/2 path strings as values, with back slashes
-# instead of forward slashes and @unixroot expanded to a full path. You may
-# cause this expansion by enclosing the respective part of the string in double
-# parenthesis. Note that double parenthesis may not be nested.
+# as EXENAME) require valid OS/2 path strings, with backslashes instead of
+# forward slashes and /@unixroot expanded to a full path. Enclose the respective
+# part of the string in double parenthesis to perform this expansion. Note that
+# double parenthesis may not be nested.
 #
-# Examples:
+# The %wps_object macros require the 'BuildFeatures: package-context' tag in the
+# .spec file's preamble. The %wps_object_create[_*] macros may only be used in
+# the %pre and %post sections, and %wps_object_delete[_*] - only in %preun and
+# %postun. All created WPS objects are automatically associated with a
+# particular version a package for which they are used (including sub-packages
+# and packages declared with -n). Deleting the object removes the association.
 #
-# %post
-# ...
-# # create objects one by one...
-# %wps_object_create MYAPP_FOLDER:WPFolder|My App %{version}|<WP_DESKTOP>
-# %wps_object_create MYAPP_EXE:WPProgram|My App|<MYAPP_FOLDER>|EXENAME=((${_bindir}/myapp.exe))
+# The wps-object tool used by the %wps_object macros maintains reference
+# counting for WPS objects it creates and deletes. An object is actually deleted
+# from WPS only when the last package associated with it is removed. This allows
+# to have objects (for example, WPS folders) shared by multiple packages.
+# Upgrading, downgrading and reinstalling packages is also fully supported:
+# overlapping WPS objects are updated, and objects that belong only to the
+# version of a package being uninstalled are deleted.
 #
-# # ...or all at once
-# %wps_object_create_begin
-# MYAPP_README:WPProgram|Read Me|<MYAPP_FOLDER>|EXENAME=e.exe;PROGTYPE=PROG_PM;PARAMETERS=(({_%docdir}/%{name}/README));OPEN=RUNNING
-# MYAPP_URL:WPUrl|myapp.example.com|<MYAPP_FOLDER>|URL=http://myapp.example.com
-# %wps_object_create_end
+# To maintain proper reference counting, all WPS objects created in %post must
+# be deleted in %postun. The most convenient way to do this is to use the
+# %wps_object_delete_all macro in %postun (once): it will delete all objects
+# associated with the version of the uninstalled package, tracking upgrades and
+# downgrades as described above. Reinstalling the same package version usually
+# does not delete any objects, but only updates their properties (unless R is
+# used in OPTION, which will recreate the respective object from scratch).
 #
-# %postun
-# ...
-# # delete all objects created for this package with wps_object_create*
-# %wps_object_delete_all
+# The %wps_object_setdata macro allows to change the SETUP string of existing
+# objects and files from %pre, %post, %preun or %postun sections. NAME is either
+# an object ID in angle brackets, or the full path to a file (enclose in double
+# parentheses to convert slashes and expand /@unixroot). Note that the setup
+# string is not associated with any package, so it should be only used on
+# regular files owned by the package, but should not be used on package objects
+# (use SETUP in SPECIFICATION for them).
 #
-# # create objects for the subpackage 'sub'
-# %post sub
-# %wps_object_create -n %{name}-sub MYAPP_EXE:WPProgram|My Sub App|<MYAPP_FOLDER>|EXENAME=((${_bindir}/mysubapp.exe))
+# All packages using the %wps_object macros must declare proper macro
+# dependencies. It's not necessary to declare every used macro (they are all
+# provided together). A sufficient declaration looks like this:
 #
-# # delete objects for the subpackage 'sub'
-# %postun sub
-# %wps_object_delete_all -n %{name}-sub
+#   BuildFeatures: package-context
+#   BuildRequires: rpm_macro(wps_object_create)
+#
+# Also, all such packages should declare the following runtime dependency for
+# each SCRIPTLET (one of pre, post, preun, postun) where they are used:
+#
+#   Requires(SCRIPTLET): os2-rpm-wps
+#
+# When selecting which scriptlet to use, consider the following: pre and preun
+# scriptlets abort package installation or removal on a non-zero exit code (in
+# case of an upgrade this may leave both versions of the same package
+# installed), while post and postun don't. It's therefore recommended to use
+# post for WPS object creation and postun for WPS object deletion (or explicitly
+# finish pre and preun scriptlets with exit 0 when aborting is undesired).
+#
+# Example spec file:
+#
+#   Name: ...
+#   Version ...
+# 
+#   BuildFeatures: package-context
+#   BuildRequires: rpm_macro(wps_object_create)
+#
+#   Requires(post,postun): os2-rpm-wps
+#
+#   %package sub
+#   ...
+#   Requires(post,postun): os2-rpm-wps
+
+#   %post
+#   ...
+#   # Create main package objects one by one...
+#   %wps_object_create MYAPP_FOLDER:WPFolder|%{quote:My App}|<WP_DESKTOP>
+#   %wps_object_create MYAPP_EXE:WPProgram|%{quote:My App}|<MYAPP_FOLDER>|EXENAME=((%{_bindir}/myapp.exe))
+#   # ...or all at once
+#   %wps_object_create_begin
+#   MYAPP_README:WPProgram|Read Me|<MYAPP_FOLDER>|EXENAME=e.exe;PROGTYPE=PROG_PM;PARAMETERS=((%{_pkgdocdir}/README));OPEN=RUNNING
+#   MYAPP_URL:WPUrl|myapp.example.com|<MYAPP_FOLDER>|URL=http://myapp.example.com
+#   %wps_object_create_end
+#
+#   %postun
+#   ...
+#   # Delete all main package objects
+#   %wps_object_delete_all
+# 
+#   %post sub
+#   ...
+#   # Create sub-package objects
+#   %wps_object_create MYAPP_EXE:WPProgram|%{quote:My Sub App}|<MYAPP_FOLDER>|EXENAME=((%{_bindir}/mysubapp.exe))
+#
+#   %postun sub
+#   ...
+#   # Delete all sub-package objects
+#   %wps_object_delete_all
 #
 
-%wps_object_create(n:) %{_rpmconfigdir_os2}/wps-object.exe /create %{!-n:%{name}}%{-n:%{-n*}} "%{*}"\
+# NOTE: Always override UNIXROOT to detect fake root installs (see #27)
+%__wps_object_exe UNIXROOT=%{os2_realpath2p /@unixroot} %{_rpmconfigdir_os2}/wps-object-2.exe
+
+%wps_object_create()\
+%__wps_object_check_create\
+%{!?1:%{_error_loc %0: Missing mandatory OBJECTID:SPECIFICATION parameter}}\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%{__wps_object_exe} /create %{package_name}:%{package_evr} %{_shescape %{quote:%{1}}}\
 %{nil}
 
-%wps_object_create_batch(n:) %{_rpmconfigdir_os2}/wps-object.exe /create %{!-n:%{name}}%{-n:%{-n*}} %{*}\
+%wps_object_create_batch()\
+%__wps_object_check_create\
+%{!?1:%{_error_loc %0: Missing mandatory FILE parameter}}\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%{__wps_object_exe} /create %{package_name}:%{package_evr} < %{_shescape %{quote:%{1}}}\
 %{nil}
 
-%wps_object_delete(n:) %{_rpmconfigdir_os2}/wps-object.exe /delete %{!-n:%{name}}%{-n:%{-n*}} "%{*}"\
+%wps_object_delete()\
+%__wps_object_check_delete\
+%{!?1:%{_error_loc %0: Missing mandatory OBJECTID parameter}}\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%{__wps_object_exe} /delete %{package_name}:%{package_evr} %{_shescape %{quote:%{1}}}\
 %{nil}
 
-%wps_object_delete_all(n:) %{_rpmconfigdir_os2}/wps-object.exe /deleteall %{!-n:%{name}}%{-n:%{-n*}}\
+%wps_object_delete_batch()\
+%__wps_object_check_delete\
+%{!?1:%{_error_loc %0: Missing mandatory FILE parameter}}\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%{__wps_object_exe} /delete %{package_name}:%{package_evr} < %{_shescape %{quote:%{1}}}\
 %{nil}
 
-%wps_object_create_begin(n:) %{_rpmconfigdir_os2}/wps-object.exe /create %{!-n:%{name}}%{-n:%{-n*}} <<'EOF'\
+%wps_object_delete_all()\
+%__wps_object_check_delete\
+%{?1:%{_error_loc %0: Too many positional arguments}}\
+%{__wps_object_exe} /deleteall %{package_name}:%{package_evr}\
 %{nil}
 
-%wps_object_create_end EOF\
-###
+%wps_object_create_begin()\
+%__wps_object_check_create\
+%{?1:%{_error_loc %0: Too many positional arguments}}\
+%{?__wps_object_check_create_begin:%{_error_loc %0: Unbalanced macro call}}\
+%global __wps_object_check_create_begin 1\
+%{__wps_object_exe} /create %{package_name}:%{package_evr} <<'EOF'\
+%{nil}
+
+%wps_object_create_end()\
+%__wps_object_check_create\
+%{?1:%{_error_loc %0: Too many positional arguments}}\
+%{!?__wps_object_check_create_begin:%{_error_loc %0: Unbalanced macro call}}\
+%undefine __wps_object_check_create_begin\
+EOF\
+%{nil}
+
+%wps_object_setdata()\
+%{!?package_scriptlet_pre:%{!?package_scriptlet_post:%{!?package_scriptlet_preun:%{!?package_scriptlet_postun:%{_error_loc %0: Can appear only in post, pre, postun or preun context}}}}}\
+%{!?1:%{_error_loc %0: Missing mandatory NAME parameter}}\
+%{!?2:%{_error_loc %0: Missing mandatory SETUP parameter}}\
+%{?3:%{_error_loc %0: Too many positional arguments}}\
+%{__wps_object_exe} /setdata %{_shescape %{quote:%{1}}} %{_shescape %{quote:%{2}}}\
+%{nil}
+
+# Internal macros
+
+%__wps_object_check\
+%{!?buildfeature_package_context:%{_error_loc %0: Requires BuildFeatures: package-context}}\
+%{nil}
+
+%__wps_object_check_create\
+%__wps_object_check\
+%{!?package_scriptlet_pre:%{!?package_scriptlet_post:%{_error_loc %0: Can appear only in post or pre context}}}\
+%{nil}
+
+%__wps_object_check_delete\
+%__wps_object_check\
+%{!?package_scriptlet_preun:%{!?package_scriptlet_postun:%{_error_loc %0: Can appear only in postun or preun context}}}\
+%{nil}
 
 #------------------------------------------------------------------------
 # Macros to check for conflicts with installed WarpIn packages.

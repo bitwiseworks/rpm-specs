@@ -1,0 +1,154 @@
+#!/@unixroot/usr/bin/sh
+
+#
+# Migrate wps-object state directory between different versions
+#
+# Usage: wps-migrate-statedir STATEDIR { up | down }
+#
+# For an os2-rpm version that supports migration, this script is called twice
+# with both incoming and outgoing EVR available, in this order:
+#
+#   1. Upon installing the incoming version (upgrade mode, "up")
+#   2. Upon removing the outgoing version (downgrade mode, "down")
+#
+# When downgrading to a pre-migration-support version of os2-rpm (or upon the
+# final removal), step 1 and incoming EVR are absent.
+#
+# when upgrading from a pre-migration-support version of os2-rpm (or upon the
+# first install), step 2 and outgoing EVR are absent.
+#
+# Migration fails on any error, leaving the migrate-from state files intact.
+# Objects located in <WP_BWWAPPS> are listed in STATEDIR.migrate-objects as
+# raw object IDs in angle brackets, one per line.
+#
+
+set -e
+
+cat=/@unixroot/usr/bin/cat
+cp=/@unixroot/usr/bin/cp
+mkdir=/@unixroot/usr/bin/mkdir
+mv=/@unixroot/usr/bin/mv
+rm=/@unixroot/usr/bin/rm
+rmdir=/@unixroot/usr/bin/rmdir
+
+die()
+{
+  printf '%s: ERROR: %s\n' "${0##*/}" "$1" >&2
+  exit 1
+}
+
+say()
+{
+  printf '%s: %s\n' "${0##*/}" "$1"
+}
+
+record_migration_object()
+{
+  object_id=${1%%:*}
+  case "$object_id" in
+    WP_BWW*) return 0 ;;
+  esac
+  object_location=${1#*:}
+  object_location=${object_location#*|}
+  object_location=${object_location#*|}
+  object_location=${object_location%%|*}
+  [ "$object_location" = '<WP_BWWAPPS>' ] || return 0
+  printf '<%s>\n' "$object_id" >> "$statedir.migrate-objects"
+}
+
+mode="$2"
+[ "$mode" = "up" ] || [ "$mode" = "down" ] || mode=
+statedir="$1"
+[ $# -eq 2 ] && [ -n "$mode" ] && [ -n "$statedir" ] || die "Invalid arguments: $*"
+
+# Get outgoing version
+evr_out="$statedir.evr-out"
+if [ ! -e "$evr_out" ]; then
+  evr_out="0"
+else
+  [ -f "$evr_out" ] || die "$evr_out: Not a file"
+  evr_out=$("$cat" "$evr_out")
+fi
+
+# Get incoming version
+evr_in="$statedir.evr-in"
+if [ ! -e "$evr_in" ]; then
+  evr_in="0"
+else
+  [ -f "$evr_in" ] || die "$evr_in: Not a file"
+  evr_in=$("$cat" "$evr_in")
+fi
+
+# say "DEBUG: evr_out $evr_out"
+# say "DEBUG: evr_in $evr_in"
+
+# This can't happen, one of the steps must be from os2-rpm supporting migration
+[ "$evr_out" != "0" ] || [ "$evr_in" != "0" ] || die "Both incoming and outgoing EVR are 0"
+
+# Same version (reinstall) - nothing to do
+[ "$evr_out" != "$evr_in" ] || exit 0
+
+#
+# Currently, we support only two cases: upgrading from a legacy version that
+# does not support migration (EVR is 0) to the one that does (EVR is not 0), or
+# downgrading from it back to legacy.
+#
+
+# If both incoming and outgoing are not 0, no migration is (currently) needed
+[ "$evr_out" = "0" ] || [ "$evr_in" = "0" ] || exit 0
+
+statedir_old="/@unixroot/var/cache/rpm/wps"
+
+if [ "$mode" = "up" ] && [ "$evr_out" = 0 ]; then
+
+  # Upgrade from a legacy version
+  say "Migrating '$statedir_old' to '$statedir'"
+  # Skip migration if the old statedir is not there (nothing to do)
+  [ -d "$statedir_old" ] || exit 0
+  # NOTE: statedir is already created by install
+  "$rm" -rf "$statedir.tmp"
+  "$mkdir" -p "$statedir.tmp/packages"
+  : > "$statedir.migrate-objects"
+  for package_file in "$statedir_old/packages/"*; do
+    [ -f "$package_file" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      printf '>%s\n' "$line"
+      record_migration_object "$line"
+    done < "$package_file" > "$statedir.tmp/packages/${package_file##*/}"
+  done
+  [ ! -f "$statedir_old/objects" ] || "$cp" "$statedir_old/objects" "$statedir.tmp/objects"
+  # Remove statedir before rename (will fail if it's not empty)
+  "$rmdir" "$statedir"
+  # Rename & cleanup
+  "$mv" "$statedir.tmp" "$statedir"
+  "$rm" -rf "$statedir_old"
+  # Remove the old "rpm" parent too if empty (should be, after "wps" is gone)
+  "$rmdir" "${statedir_old%/*}" || :
+
+elif [ "$mode" = "down" ] && [ "$evr_in" = 0 ]; then
+
+  # Downgrade to a legacy version
+  say "Migrating '$statedir' to '$statedir_old'"
+  "$rm" -rf "$statedir_old.tmp"
+  "$mkdir" -p "$statedir_old.tmp/packages"
+  : > "$statedir.migrate-objects"
+  for package_file in "$statedir/packages/"*; do
+    [ -f "$package_file" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      line=${line#*>}
+      printf '%s\n' "$line"
+      record_migration_object "$line"
+    done < "$package_file" > "$statedir_old.tmp/packages/${package_file##*/}"
+  done
+  [ ! -f "$statedir/objects" ] || "$cp" "$statedir/objects" "$statedir_old.tmp/objects"
+  # Remove statedir before rename (will fail if it's not empty)
+  [ ! -d "$statedir_old" ] || "$rmdir" "$statedir_old"
+  # Rename & cleanup
+  "$mv" "$statedir_old.tmp" "$statedir_old"
+  "$rm" -rf "$statedir/packages"
+  "$rm" -f "$statedir/objects"
+  # NOTE: Leave statedir itself, it will be removed by RPM
+
+fi
+
+exit 0

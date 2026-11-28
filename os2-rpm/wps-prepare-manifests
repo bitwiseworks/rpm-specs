@@ -1,0 +1,96 @@
+#!/@unixroot/usr/bin/sh
+
+#
+# Prepare per-package WPS object manifest files for wps-object triggers
+#
+# Usage: wps-prepare-manifests MANIFESTDIR PACKAGE:EVR[|PACKAGE:EVR...]
+#
+# Every file in MANIFESTDIR must be a WPS object manifest for PACKAGE named
+# PACKAGE. Each file is renamed to PACKAGE@EVR.wps-obj in MANIFESTDIR.
+# Package names cannot contain '@', so input and output names are distinct.
+#
+# The count of PACKAGE files must match the count of PACKAGE:EVR pairs in the
+# second argument.
+#
+# Input structure:
+#
+#   MANIFESTDIR/
+#     PACKAGE_1
+#     PACKAGE_2
+#     ...
+#
+# Output structure:
+#
+#   MANIFESTDIR/
+#     PACKAGE_1@EVR_1.wps-obj
+#     PACKAGE_2@EVR_2.wps-obj
+#     ...
+#
+# NOTE: The epoch separator ':' in EVR must be encoded as '@' in the filename
+# because OS/2 filenames cannot contain ':'. For example, EVR 3:2.1-1 should be
+# given as 3@2.1-1.
+#
+
+set -e
+
+mv=/@unixroot/usr/bin/mv
+
+# If using normal root, avoid changing anything.
+case "$RPM_BUILD_ROOT" in
+  ''|/|/@unixroot) exit 0 ;;
+esac
+
+die()
+{
+  printf '%s: ERROR: %s\n' "${0##*/}" "$1" >&2
+  exit 1
+}
+
+[ "$#" -eq 2 ] || die "Invalid arguments: $*"
+dir="$1"
+case $dir in
+  '') die "Empty MANIFESTDIR" ;;
+  /*) ;;
+  *) die "MANIFESTDIR must start with a slash: $dir" ;;
+esac
+dir="${RPM_BUILD_ROOT}$dir"
+[ -d "$dir" ] || die "Directory not found: $dir"
+
+package_count=0
+seen='|'
+manifests=$2
+while :; do
+  entry=${manifests%%|*}
+  case $entry in
+    ?*:?*) ;;
+    *) die "Expected PACKAGE:EVR: $entry" ;;
+  esac
+  pkg=${entry%%:*}
+  evr=${entry#*:}
+  case $pkg in
+    .|..|*[@/\\\<\>:?*]*) die "Invalid package name: $pkg" ;;
+  esac
+  case $evr in
+    .|..|*[/\\\<\>:?*]*) die "Invalid EVR: $evr" ;;
+  esac
+  f="$dir/$pkg"
+  [ -f "$f" ] || die "Manifest file not found: $f"
+  case $seen in
+    *"|$pkg|"*) die "Duplicate package: $pkg" ;;
+  esac
+  seen="$seen$pkg|"
+  package_count=$((package_count + 1))
+  dest="$f@$evr.wps-obj"
+  [ ! -e "$dest" ] && [ ! -L "$dest" ] || die "Manifest destination already exists: $dest"
+  "$mv" "$f" "$dest"
+  [ "$entry" != "$manifests" ] || break
+  manifests=${manifests#*|}
+done
+
+manifest_count=0
+for f in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+  [ -e "$f" ] || [ -L "$f" ] || continue
+  manifest_count=$((manifest_count + 1))
+done
+[ "$manifest_count" -eq "$package_count" ] ||
+  die "Manifest count mismatch in $dir: expected $package_count, found $manifest_count"

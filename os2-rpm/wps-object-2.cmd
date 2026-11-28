@@ -139,6 +139,7 @@
  * - Support setting .LONGNAME for WPShadow on regular files.
  * - Add /setdata command, /move, /construct and /destroy commands.
  * - Add legacy v1 mode, WP_BWW* to RPM_* object migration support.
+ * - Delete empty objects file after removing last reference.
  *
  * Version: 1.1 - 2017-02-09
  * - Fix object deletion (wrong hash map indexing).
@@ -336,7 +337,7 @@ Main: procedure expose (Globals)
     if (\G.SkipWPS) then do
         G.SkipWPS = (configUx == '' | translate(configUx) \== translate(G.UX))
         if (G.SkipWPS) then
-            call Warning 'UNIXROOT in 'configSys' does not match environment'
+            call Warning 'UNIXROOT in "'configSys'" does not match "'G.UX'"'
     end
     if (G.SkipWPS) then
         call Warning 'Skipping WPS object modification'
@@ -511,17 +512,24 @@ Main: procedure expose (Globals)
 
     /* save object refs */
     if (G.ObjectRefs.!modified) then do
-        rc = EnsureFileDir(G.ObjectRefsFile)
-        if (rc = 0) then do
-            refsFileTmp = SysTempFileName(G.ObjectRefsFile'.?????.tmp')
-            rc = charout(refsFileTmp, G.ObjectRefs)
-            if (rc \= 0 | \FileOk(refsFileTmp)) then do
-                rc = FileErrorCode(refsFileTmp)
-                call Error ''refsFileTmp': Write error 'rc
-            end
-            else do
-                call lineout refsFileTmp
-                rc = SafeRename(refsFileTmp, G.ObjectRefsFile)
+        if (strip(G.ObjectRefs) = '') then do
+            rc = SysFileDelete(G.ObjectRefsFile)
+            if (rc \= 0) then
+                call Error 'Failed to delete 'G.ObjectRefsFile': Error 'rc
+        end
+        else do
+            rc = EnsureFileDir(G.ObjectRefsFile)
+            if (rc = 0) then do
+                refsFileTmp = SysTempFileName(G.ObjectRefsFile'.?????.tmp')
+                rc = charout(refsFileTmp, G.ObjectRefs)
+                if (rc \= 0 | \FileOk(refsFileTmp)) then do
+                    rc = FileErrorCode(refsFileTmp)
+                    call Error ''refsFileTmp': Write error 'rc
+                end
+                else do
+                    call lineout refsFileTmp
+                    rc = SafeRename(refsFileTmp, G.ObjectRefsFile)
+                end
             end
         end
         if (rc \= 0) then do
@@ -833,8 +841,10 @@ Usage: procedure expose (Globals)
  * replaces all forward slashes with back slashes in parts of the given string
  * enclosed with double parenthesis. Parenthesis are removed after expansion.
  *
- * @param aString   String to expand double-parenthesed parts in.
- * @return          Setring with parts expanded.
+ * TODO: Use RealPath2, see https://github.com/bitwiseworks/rpm-specs/issues/27
+ *
+ * @param aString   String to expand double-parenthesized parts in.
+ * @return          String with parts expanded.
  */
 ExpandUnixRoot: procedure expose (Globals)
 

@@ -1,0 +1,147 @@
+#!/@unixroot/usr/bin/sh
+
+#
+# Register or release WPS objects listed in WPS object manifest files.
+#
+# Usage: wps-manifest-triggers STATEDIR MANIFESTDIR MODE
+#
+# MODE is save, install, remove, process or delete.
+#
+# RPM supplies matching paths on stdin for save, install and remove mode.
+# Process mode runs both the create and delete queues (in this order). Delete
+# mode runs only the delete queue, then unregisters the remaining installed
+# manifests before os2-rpm itself is removed or downgraded to a legacy version.
+#
+# Outgoing manifests are copies because a same-EVR reinstall can replace the
+# installed manifest before the outgoing package is erased.
+#
+# Note that interrupting the RPM transaction in the middle will leave staging
+# files on disk so the next transaction may accidentially reuse them. Currently,
+# there is no way to protect from this as there is no hook in RPM to perform the
+# initial cleanup before any file trigger runs (the transfiletriggeprerin
+# counterpart for transfiletriggerin is illogically missing). Cleanup will
+# happen, though, if RPM at least runs us in process or delete mode (which is
+# normally the case when the trigger-based os2-rpm version is already installed
+# or is being removed in the same transaction. It should over most cases.
+#
+# NOTE: Delete mode may fail to properly delete objects for packages that stay
+# installed because RPM calls file triggers in RPMDB order ignoring their
+# cross-dependencies. Normally, this is not an issue because packages using
+# new-style WPS macros depend on the new os2-rpm and can't remain installed when
+# it is gone.
+#
+
+set -e
+
+cp=/@unixroot/usr/bin/cp
+ln=/@unixroot/usr/bin/ln
+mkdir=/@unixroot/usr/bin/mkdir
+mktemp=/@unixroot/usr/bin/mktemp
+mv=/@unixroot/usr/bin/mv
+rm=/@unixroot/usr/bin/rm
+realpath2=/@unixroot/usr/bin/realpath2.exe
+
+die()
+{
+  printf '%s: ERROR: %s\n' "${0##*/}" "$1" >&2
+  exit 1
+}
+
+[ "$#" -eq 3 ] && [ -n "$1" ] && [ -n "$2" ] && [ -n "$3" ] || die "Invalid arguments: $*"
+
+statedir="$1"
+manifestdir="$2"
+mode="$3"
+case "$mode" in
+  save|install|remove|process|delete) ;;
+  *) die "Invalid mode: $mode" ;;
+esac
+
+incomingdir="$statedir.incoming"
+outgoingdir="$statedir.outgoing"
+createqueue="$statedir.create"
+deletequeue="$statedir.delete"
+wps_object="${0%/*}/wps-object-2.exe"
+
+unixroot=
+
+process_manifest()
+{
+  package_evr=${2##*/}
+  package_evr=${package_evr%.wps-obj}
+  package=${package_evr%%@*}
+  evr=${package_evr#*@}
+  # NOTE: Always override UNIXROOT to detect fake root installs (see #27)
+  UNIXROOT=$unixroot "$wps_object" "$1" "$package:$evr" < "$2"
+}
+
+if [ "$mode" = process ] || [ "$mode" = delete ]; then
+  # Cache actual UNIXROOT once for process_manifest
+  unixroot=$("$realpath2" /@unixroot)
+  # NOTE: Ignore errors to perform staging cleanup anyway. Note that failures in
+  # /create and /delete may make WPS objects out of sync, but it matches the
+  # legacy post/postun WPS object creation behavior.
+  err=0
+  if [ "$mode" = process ] && [ -f "$createqueue" ]; then
+    # Process creations first
+    while IFS= read -r filename; do
+      process_manifest /create "$incomingdir/$filename" || err=$((err + 1)) 
+      if [ -f "$outgoingdir/$filename" ]; then
+        # A matching outgoing copy is the old side of a same-EVR reinstall for
+        # which we won't get remove, do it here
+        process_manifest /delete "$outgoingdir/$filename" || err=$((err + 1))
+        "$rm" -f "$outgoingdir/$filename" || err=$((err + 1))
+      fi
+    done < "$createqueue" || err=$((err + 1))
+  fi
+  # Process (remaining) deletions last
+  if [ -f "$deletequeue" ]; then
+    while IFS= read -r filename; do
+      if [ -f "$outgoingdir/$filename" ]; then
+        process_manifest /delete "$outgoingdir/$filename" || err=$((err + 1))
+        "$rm" -f "$outgoingdir/$filename" || err=$((err + 1))
+      fi
+    done < "$deletequeue" || err=$((err + 1))
+  fi
+  if [ "$mode" = delete ]; then
+    # Unregister all remaining manifests on final removal or legacy downgrade
+    for filename in "$outgoingdir"/*; do
+      if [ -f "$filename" ]; then
+        process_manifest /delete "$filename" || err=$((err + 1))
+        "$rm" -f "$filename" || err=$((err + 1))
+      fi
+    done
+  fi
+  # Clean up all staging at the end
+  "$rm" -rf "$incomingdir" "$outgoingdir" || err=$((err + 1))
+  "$rm" -f "$createqueue" "$deletequeue" || err=$((err + 1))
+  [ $err = 0 ] || die "$err processing errors"
+  exit 0
+fi
+
+while IFS= read -r manifest; do
+  filename=${manifest#"$manifestdir"/}
+  case "$filename" in
+    */*) continue ;;
+    ?*@?*.wps-obj) ;;
+    *) continue ;;
+  esac
+  case "$mode" in
+    install)
+      incoming="$incomingdir/$filename"
+      [ ! -L "$incoming" ] || continue
+      "$mkdir" -p "$incomingdir"
+      "$ln" -s "$manifest" "$incoming"
+      printf '%s\n' "$filename" >> "$createqueue"
+      ;;
+    remove)
+      printf '%s\n' "$filename" >> "$deletequeue"
+      ;;
+    save)
+      "$mkdir" -p "$outgoingdir"
+      tmp=$("$mktemp" "$outgoingdir/.tmp.XXXXXXXX")
+      "$cp" "$manifest" "$tmp"
+      "$mv" -f "$tmp" "$outgoingdir/$filename"
+      ;;
+  esac
+done

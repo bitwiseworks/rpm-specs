@@ -3,8 +3,12 @@
 #------------------------------------------------------------------------------
 # Overrides for default macros
 
+# NOTE: These must be in sync with -D and -L options of the wps_pkg_file macro
 %_pkgdocdir %{_docdir}/%{name}
 %_docdir_fmt %%{NAME}
+
+# Set read-only mode for docs (causes the WPS editor to open them read-only)
+%_readonly_docfiles 1
 
 # Order: TMPDIR, TMP (where /tmp is rewritten to), TEMP, /var/tmp
 %_tmppath %os2_fwdslashes %{lua:print(os.getenv("TMPDIR") or os.getenv("TMP") or os.getenv("TEMP") or rpm.expand("%{_var}/tmp"))}
@@ -29,6 +33,41 @@
 %_vendor_set_build_flags \
   CC="${CC:-%{__cc}}" ; export CC \
   CXX="${CXX:-%{__cxx}}" ; export CXX
+
+#------------------------------------------------------------------------------
+# Common helper macros
+
+# Encodes space-joined arguments for use as a macro name that starts with __
+%_safe_macro_name() __%{lua:local s = rpm.expand("%{*}"); print((s:gsub(".", function(c) return string.format("%02X", c:byte()) end)))}
+
+# Prints an error message with the .spec file name and line number
+%_error_loc() %{error:%{__file_name}:%{__file_lineno}: %{*}}
+
+# Shortcut for main pacakge's EVR (epoch:version-release)
+%_main_evr() %{?epoch:%{epoch}:}%{version}-%{release}
+
+# Compares two EVR (epoch:version-release) and returns -1, 0, or 1 for <, = or >
+%_evr_cmp() %{lua:
+  local function split(s)
+    local epoch, rest = s:match("^(%d+):(.*)$")
+    if not epoch then epoch, rest = "0", s end
+    local version, release = rest:match("^(.*)%-(.*)$")
+    if not version then version, release = rest, "" end
+    return {epoch, version, release}
+  end
+  local a = split(rpm.expand("%{1}"))
+  local b = split(rpm.expand("%{2}"))
+  local result = 0
+  for i = 1, 3 do
+    result = rpm.vercmp(a[i], b[i])
+    if result ~= 0 then break end
+  end
+  print(result)
+}
+
+# Escapes arguments as a single single-quoted argument for the shell
+# NOTE: RPM 4.18 has shescape built-in, but we are not there yet
+%_shescape() %{lua:print("'" .. rpm.expand("%{*}"):gsub("'", "'\\\\''") .. "'")}
 
 #------------------------------------------------------------------------------
 # Support for the alternate install tree
@@ -104,14 +143,20 @@ EOF\
 # Path to OS/2 specific rpm configuration directory containing helper scripts
 %_rpmconfigdir_os2 @RPMCONFIGDIR_OS2@
 
+# System-wide path for package-specific WPS object manifests
+%os2_wps_manifestdir @OS2_WPS_MANIFESTDIR@
+
+# System-wide path for package-specific icon files
+%os2_icondir @OS2_ICONDIR@
+
 # System-wide path for OS/2 language files accessed via DPATH env. variable.
-%os2_langdir %{_datadir}/os2/lang
+%os2_langdir @OS2_LANGDIR@
 
 # System-wide path for OS/2 INF files accessible via BOOKSHELF env. variable.
-%os2_bookdir %{_datadir}/os2/book
+%os2_bookdir @OS2_BOOKDIR@
 
 # System-wide path for OS/2 HLP files accessible via HELP env. variable.
-%os2_helpdir %{_datadir}/os2/help
+%os2_helpdir @OS2_HELPDIR@
 
 # Converts back slashes to forward slashes.
 %os2_fwdslashes() %{lua: print((string.gsub(rpm.expand("%{?**}"), "\\\\", "/")))}
@@ -185,7 +230,7 @@ EOF\
 
 # Path to script that installs legacy runtime libraries.
 %__legacy_runtime_install_post \
-    %{_rpmconfigdir_os2}/find-legacy-runtime.sh install "%{_target_cpu}" "%{_builddir}/%{?buildsubdir}"\
+  %{_rpmconfigdir_os2}/find-legacy-runtime.sh install "%{_target_cpu}" "%{_builddir}/%{?buildsubdir}"\
 %{nil}
 
 # Template for legacy runtime sub-packages.
@@ -200,10 +245,11 @@ EOF\
 
 # Only run what we really need in post-install on OS/2.
 %__os_install_post \
-    %{_rpmconfigdir}/brp-compress "./@unixroot"\
-    %{_rpmconfigdir_os2}/brp-strip-os2 "%{_builddir}/%{?buildsubdir}" %{?_strip_no_compress:--no-compress} %{!?__debug_package:--no-debuginfo} %{?_strip_opts}\
-    %{?__legacy_runtime_packages:%{__legacy_runtime_install_post}}\
-    %{?__debug_package:%{__sed} -e 's/^/%exclude /' "%{_builddir}/%{?buildsubdir}/debugfiles.list" > %{debug_package_exclude_files}}\
+  %{_rpmconfigdir}/brp-compress "./@unixroot"\
+  %{_rpmconfigdir_os2}/brp-strip-os2 "%{_builddir}/%{?buildsubdir}" %{?_strip_no_compress:--no-compress} %{!?__debug_package:--no-debuginfo} %{?_strip_opts}\
+  %{?__legacy_runtime_packages:%{__legacy_runtime_install_post}}\
+  %{?__debug_package:%{__sed} -e 's/^/%exclude /' "%{_builddir}/%{?buildsubdir}/debugfiles.list" > %{debug_package_exclude_files}}\
+  %{?__wps_pkg_manifests:%{_rpmconfigdir_os2}/wps-prepare-manifests "%{os2_wps_manifestdir}" "%{__wps_pkg_manifests}"}\
 %{nil}
 
 # Disable using find-debuginfo.sh, brp-strip-os2 does the job.

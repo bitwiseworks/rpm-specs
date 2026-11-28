@@ -1,0 +1,715 @@
+#------------------------------------------------------------------------
+# Macros to create package-specific WPS folders and objects.
+#
+# Any package using these macros must add the 'BuildFeatures: package-context'
+# tag in the spec file's preamble, along with the macro dependency:
+#
+#   BuildFeatures: package-context
+#   BuildRequires: rpm_macro(wps_pkg)
+#
+# Also, any such package must add the following run-time dependency to ensure
+# its WPS objects can be created at install time:
+#
+#   Requires: os2-rpm-wps
+#
+# All %wps_pkg* macros must be used in the %install section of the spec file. A
+# list of WPS objects for a specific package always starts with the %wps_pkg
+# macro that defines which package owns all subsequent WPS object definitions.
+# For specs with multiple packages, there may be multiple %wps_pkg sections, but
+# each of them must uniquely identify the owning package using SUBPACKAGE or
+# PACKAGE arguments, just like %files sections do.
+#
+# Each %wps_pkg macro is followed by %wps_pkg_folder to create a package-owned
+# WPS folder, or by %wps_pkg_shared_folder to select an existing package folder.
+# A folder must be created or selected before creating any objects in it. All
+# subsequent %wps_pkg_* macros create WPS objects in that folder. The %wps_pkg
+# section may create or select multiple package folders and create nested
+# package folders inside them with %wps_pkg_subfolder.
+#
+# By default, %wps_pkg_folder creates package folders in <RPM_APPS>, which is a
+# common WPS folder for programs distributed as RPM packages. It is owned and
+# created by os2-rpm and allows to access all RPM packages providing WPS objects
+# from a single place. It is not recommended to use a different destination for
+# package folders; instead, create shadows of the required package objects in
+# other system folders (such as <WP_PROGRAMSFOLDER> or <WP_CONNECTIONSFOLDER>)
+# using %wps_pkg_*_shadow macros when needed.
+#
+# Package folders created with %wps_pkg_folder are identified by the full name
+# of the package that owns them. If the package creates more than one folder
+# (including sub-folders), each of the additional folders should be given a
+# package-unique ID.
+#
+# When selecting IDs for additional folders, make sure that there is no
+# sub-package with the name matching the selected ID which creates a package
+# folder without ID, as this will introduce a folder ID conflict.
+#
+# Package folders may be shared with other packages (including packages defined
+# in other spec files) by supplying their full IDs (package name + folder ID) to
+# %wps_pkg_shared_folder (see examples below). Note that shared folders selected
+# with %wps_pkg_shared_folder are not created and not owned by the package that
+# uses them. These folders must already exist when the package is installed.
+#
+# RPM automatically maintains WPS object dependencies across different packages,
+# including shared folders. A package owning a shared folder will be marked as a
+# requirement for a package that uses this folder. Such requirements are
+# satisfied via normal dependency resolution at install time.
+#
+# When a package that uses %wps_pkg* macros is removed, all WPS objects it has
+# created are automatically deleted.
+#
+# Any package that uses %wps_pkg* macros in the %install section, must also use
+# exactly one invocation of the %wps_pkg_manifest macro (without parameters) in
+# its %files section to install the generated WPS object manifest file;
+# otherwise creating an RPM file for this package will fail.
+#
+# NOTE 1. When passing parameters values containing spaces to %wps_pkg_* macros,
+# always use %{quote:VALUE}. If VALUE is itself a macro, use %{quote} inside it
+# to avoid repetitions (see examples below).
+#
+# NOTE 2. If the %wps_pkg_folder, %wps_pkg_subfolder or %wps_pkg_app macros use
+# icons, icon files must be installed to %{os2_icondir} by the package. To avoid
+# conflicts with other packages, use %{package_name}.ico to name icon files or
+# install them to a %{os2_icondir}/%{package_name} directory (and own it).
+
+# NOTE 3. The %wps_pkg_text_file_editor and %wps_pkg_text_file_viewer macros use
+# the system editor defined by the %wps_system_text_editor macro (?:/OS2/e.exe
+# by default). If redefined (not recommended), the specified editor must support
+# the `/read` command line option preceding the file name to enable read-only
+# (viewer) mode. 
+#
+# NOTE 4. When creating non-shadow objects, the macros use the Object ID as the
+# initial title and set the actual title in the SETUP string. This is done to
+# allow the creation of objects with different IDs but identical titles in the
+# same WPS folder. WPS itself supports it this way (looks like it only checks
+# for initial title duplicates, before processing the SETUP string). Using only
+# the initial title would cause WPS to silently replace the duplicate object
+# (change its ID and parameters to the new object's values), completely hiding
+# the clash from the user and breaking our reference counting. Objects with
+# duplicate titles generally make no sense (and the macros used in the same spec
+# will forbid it), but other spec files may still have duplicates and it's
+# cleaner to make them visible to the user rather than let silently replace the
+# unrelated objects.
+#
+# Example spec file:
+#
+#   Name: myapp
+#   ...
+#
+#   BuildFeatures: package-context
+#   BuildRequires: rpm_macro(wps_pkg)
+#
+#   Requires: os2-rpm-wps
+#
+#   %install
+#   ...
+#   # WPS objects of the main package "myapp"
+#   # (defines the main package folder, the docs folder and the examples folder)
+#   %global my_title %{quote:My App}
+#   %wps_pkg
+#   %wps_pkg_folder -t %{my_title}
+#   %wps_pkg_folder_shadow
+#   %wps_pkg_subfolder docs -T Documentation
+#   %wps_pkg_readme README
+#   %wps_pkg_subfolder_pop
+#   %wps_pkg_app -t %{my_title} -f %{_bindir}/myapp.exe
+#   %wps_pkg_app_shadow -d <WP_PROGRAMSFOLDER>
+#   %wps_pkg_text_file_editor config -t %{quote:Edit Config} -f %{_sysconfdir}/myapp.cfg
+#   %wps_pkg_folder examples -t %{quote:%{my_title} Examples}
+#   %wps_pkg_app example-1 -t %{quote:Example 1} -f %{_libexecdir}/myapp/example-1.exe
+#   %wps_pkg_app example-2 -t %{quote:Example 2} -f %{_libexecdir}/myapp/example-2.exe
+#   ...
+#   # WPS objects of the sub-package "myapp-sub":
+#   # (reuses the main package folder and the examples folder)
+#   %wps_pkg sub
+#   %wps_pkg_shared_folder
+#   %wps_pkg_app -t %{quote:My Sub App} -f %{_bindir}/mysubapp.exe
+#   %wps_pkg_shared_folder examples
+#   %wps_pkg_app sub-example-1 -t %{quote:Sub Example 1} -f %{_libexecdir}/myapp/sub-example-1.exe
+#   %wps_pkg_app sub-example-2 -t %{quote:Sub Example 2} -f %{_libexecdir}/myapp/sub-example-2.exe
+#   ...
+#   # WPS objects of the sub-package "myapp-acme"
+#   # (reuses the examples folder defined in the acme package in another spec)
+#   %wps_pkg acme
+#   %wps_pkg_shared_folder -n acme-examples
+#   %wps_pkg_app example-1 -t %{quote:Acme Example 1} ...
+#   %wps_pkg_app example-2 -t %{quote:Acme Example 2} ...
+#
+#   ...
+#
+#   %package sub
+#   ...
+#   Requires: os2-rpm-wps
+#
+#   ...
+#
+#   %files
+#   ...
+#   %{wps_pkg_manifest}
+#
+#   %files sub
+#   ...
+#   %{wps_pkg_manifest}
+#
+#   %files acme
+#   ...
+#   %{wps_pkg_manifest}
+#
+
+%wps_pkg_default_folder_location <RPM_APPS>
+%wps_system_text_editor ?:/OS2/e.exe
+
+#
+# wps_pkg:
+#
+# Begin the WPS object section for a package.
+#
+# Arguments:
+#
+#   [SUBPACKAGE | -n PACKAGE]
+#
+# If neither SUBPACKAGE nor PACKAGE is given, the WPS objects are created for
+# and owned by the main package.
+#
+%wps_pkg(n:)\
+%__wps_pkg_check_install\
+%__wps_pkg_reset_package\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%{-n:%{?1:%{_error_loc %0: Cannot combine SUBPACKAGE and -n PACKAGE}}}\
+%global __wps_pkg_package_id %{-n:%{-n*}}%{!-n:%{name}%{?1:-%{1}}}\
+%global __wps_pkg_package_key %{_safe_macro_name %{__wps_pkg_package_id}}\
+%{expand:%%{?__wps_pkg_defined_%{__wps_pkg_package_key}:%%{_error_loc %0: Duplicate use for package %{__wps_pkg_package_id}}}}\
+%{expand:%%global __wps_pkg_defined_%{__wps_pkg_package_key} 1}\
+%__wps_pkg_reset_folder\
+%{__mkdir_p} "%{buildroot}%{os2_wps_manifestdir}"\
+: > "%{buildroot}%{os2_wps_manifestdir}/%{__wps_pkg_package_id}"\
+%{nil}
+
+#
+# wps_pkg_folder:
+#
+# Create a package-specific WPS folder. All subsequent object definitions use
+# this folder until another is created or selected.
+#
+# Resulting WPS Object ID: RPM_<pkg>[-<ID>]_FOLDER
+#
+# Arguments:
+#
+#   [ID] -t TITLE [-i ICON [-I OPENICON]] [-d LOCATION]
+#     [-o OPEN | -O] [-g GEOMETRY | -G] [-e EXTRA] [-R]
+#
+# - ID: Package-unique folder ID (may be omitted)
+# - TITLE: Folder title; use %{quote:TITLE} if TITLE contains spaces
+# - ICON: Folder icon file, relative to %{os2_icondir}
+# - OPENICON: Open folder icon file, relative to %{os2_icondir}
+# - LOCATION: Location of the folder; can be a full package folder ID or a raw
+#   WPS object ID in angle brackets (e.g. <WP_DESKTOP>)
+# - OPEN: View to automatically open the folder in after creating or updating
+#   (DEFAULT by default; specify -O to not open the folder)
+# - GEOMETRY: Initial open folder position and size in percents of the screen
+#   size (25,25,50,50 by default; specify -G to let WPS choose)
+# - EXTRA: Value to append to the end of the WPFolder setup string
+#
+# OPENICON can only be given together with ICON. If both are omitted, the system
+# default folder icon is used (recommended). If only ICON is given, it defines
+# both the closed and the open folder icon (not recommended).
+#
+# If LOCATION is omitted, the value of the %wps_pkg_default_folder_location
+# macro is used as the destination (defaults to <RPM_APPS>).
+#
+# OPEN view modes supported by WPFolder are DEFAULT, SETTINGS, ICON, TREE, and
+# DETAILS.
+#
+# GEOMETRY is X,Y,W,H where X and W are the screen width percentages, Y and H
+# are the screen height percentages; X and Y are counted from the bottom left
+# corner of the screen. The default value is half-width, half-height, centered.
+#
+# -R recreates the folder on upgrade or reinstall, undoing user customizations.
+#
+%wps_pkg_folder(t:i:I:d:o:Og:Ge:R)\
+%__wps_pkg_check_package\
+%__wps_pkg_reset_folder\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%{!-t:%{_error_loc %0: Missing mandatory TITLE parameter}}\
+%{-I:%{!-i:%{_error_loc %0: Missing ICON parameter required by OPENICON}}}\
+%{-O:%{-o:%{_error_loc %0: Unexpected -O together with OPEN parameter}}}\
+%{-G:%{-g:%{_error_loc %0: Unexpected -G together with GEOMETRY parameter}}}\
+%{!-d:%{!?wps_pkg_default_folder_location:%{_error_loc %0: Missing LOCATION parameter and no default folder location defined}}}\
+%global __wps_pkg_folder_name %{__wps_pkg_package_id}%{?1:-%{1}}\
+%global __wps_pkg_folder_id RPM_%{__wps_pkg_folder_name}_FOLDER\
+%global __wps_pkg_folder_owned 1\
+%global __wps_pkg_folder_dest_id %{__wps_pkg_location %{!-d:%wps_pkg_default_folder_location}%{-d*}}\
+%global __wps_pkg_folder_title %{-t*}\
+%global __wps_pkg_folder_icon %{!-i:}%{-i:;ICONFILE=((%{os2_icondir}/%{-i*}))}\
+%global __wps_pkg_folder_open_icon %{!-I:}%{-I:;ICONNFILE=1,((%{os2_icondir}/%{-I*}))}\
+%global __wps_pkg_folder_open %{!-O:;OPEN=%{!-o:DEFAULT}%{-o*}}\
+%global __wps_pkg_folder_geometry %{!-G:;ICONVIEWPOS=%{!-g:25,25,50,50}%{-g*}}\
+%global __wps_pkg_folder_extra %{!-e:}%{-e:;%{-e*}}\
+%global __wps_pkg_folder_option %{-R:|R}\
+%__wps_pkg_guard_package_use_of %{0} %{__wps_pkg_folder_id}\
+%__wps_pkg_guard_spec_use_of %{0} %{__wps_pkg_folder_dest_id}%{quote: + %{__wps_pkg_folder_title}}\
+%__wps_pkg_object %{quote:%{__wps_pkg_folder_id}:WPFolder|<%{__wps_pkg_folder_id}>|<%{__wps_pkg_folder_dest_id}>|TITLE=%{__wps_pkg_folder_title}%{__wps_pkg_folder_icon}%{__wps_pkg_folder_open_icon}%{__wps_pkg_folder_open}%{__wps_pkg_folder_geometry}%{__wps_pkg_folder_extra}%{__wps_pkg_folder_option}}\
+%{nil}
+
+#
+# wps_pkg_subfolder:
+#
+# Create a package-specific WPS sub-folder in the last created or selected
+# package folder.
+#
+# This macro is equivalent to %wps_pkg_folder, but it requires an explicit ID
+# parameter, automatically uses the full ID of the last created or selected
+# package folder as LOCATION (explicit LOCATION specification is not allowed),
+# and uses -O to suppress opening the folder when created or updated (unless
+# OPEN is explicitly given).
+#
+# This macro can create sub-folders only in folders created or selected in this
+# package. To create sub-folders in folders owned by other packages, use
+# %wps_pkg_shared_folder to select them first.
+#
+# Note that the sub-folder remains selected for subsequent object creation until
+# the next %wps_pkg_subfolder_pop macro that returns to (re-selects) the parent
+# folder. Sub-folders can be nested, but each sub-folder must pop back to the
+# parent before a new regular folder (or package) definition can be started.
+#
+# TODO: Use silly explicit argument forwarding because %{**} in RPM 4.15 loses
+# argument boundaries set with %{quote:...}. RPM 4.20 has it fixed.
+#
+%wps_pkg_subfolder(t:i:I:o:g:Ge:R)\
+%{!?1:%{_error_loc %0: Missing mandatory ID parameter}}\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%__wps_pkg_check_folder\
+%global __wps_pkg_subfolder 1\
+%global __wps_pkg_subfolder_parent_id %{__wps_pkg_folder_id}\
+%wps_pkg_folder %{quote:%{1}} %{-t:-t %{quote:%{-t*}}} %{-i:-i %{quote:%{-i*}}} %{-I:-I %{quote:%{-I*}}} %{-o:-o %{quote:%{-o*}}}%{!-o:-O} %{-g:-g %{quote:%{-g*}}} %{-G:-G} %{-e:-e %{quote:%{-e*}}} %{-R:-R} -d <%{__wps_pkg_folder_id}>\
+%undefine __wps_pkg_subfolder\
+%{nil}
+
+#
+# wps_pkg_subfolder_pop:
+#
+# Returns to the parent folder of the last %wps_pkg_subfolder and re-selects it.
+#
+# Note that it's not possible to create the parent folder shadow with
+# %wps_pkg_folder_shadow after re-selecting it; do it before using sub-folders
+# if needed.
+#
+# Arguments: none
+#
+%wps_pkg_subfolder_pop()\
+%{?1:%{_error_loc %0: Too many positional arguments}}\
+%{?!__wps_pkg_subfolder_parent_id:%{_error_loc %0: No parent folder to return to}}\
+%global __wps_pkg_subfolder 1\
+%wps_pkg_shared_folder -n %{quote:<%{__wps_pkg_subfolder_parent_id}>}\
+%undefine __wps_pkg_subfolder_parent_id\
+%undefine __wps_pkg_subfolder\
+%{nil}
+
+#
+# wps_pkg_folder_shadow:
+#
+# Create a WPS shadow of the last created package folder in the given WPS
+# destination.
+#
+# Resulting WPS Object ID: RPM_<pkg>_FOLDER_<LOCATION>_SHADOW
+#
+# Arguments:
+#
+#   [-d LOCATION]
+#
+# - LOCATION: Location of the shadow; can be a full package folder ID or or a
+#   raw WPS object ID in angle brackets; defaults to <WP_DESKTOP>
+#
+# Only folders created by %wps_pkg_folder or by %wps_pkg_subfolder in this
+# package may be shadowed with this macro.
+#
+%wps_pkg_folder_shadow(d:)\
+%{?1:%{_error_loc %0: Too many positional arguments}}\
+%__wps_pkg_check_folder\
+%{!?__wps_pkg_folder_owned:%{_error_loc %0: Missing preceding wps_pkg_folder or wps_pkg_subfolder macro}}\
+%global __wps_pkg_folder_shadowdest %{!-d:<WP_DESKTOP>}%{-d:%{-d*}}\
+%global __wps_pkg_folder_shadowdest_id %{__wps_pkg_location %{__wps_pkg_folder_shadowdest}}\
+%global __wps_pkg_folder_shadow_id %{__wps_pkg_folder_id}_%{__wps_pkg_folder_shadowdest_id}_SHADOW\
+%__wps_pkg_guard_package_use_of %{0} %{__wps_pkg_folder_shadow_id}\
+%__wps_pkg_object %{quote:%{__wps_pkg_folder_shadow_id}:WPShadow|%{__wps_pkg_folder_title}|<%{__wps_pkg_folder_shadowdest_id}>|SHADOWID=<%{__wps_pkg_folder_id}>}\
+%{nil}
+
+#
+# wps_pkg_shared_folder:
+#
+# Select a WPS folder without creating and owning it.
+#
+# Arguments:
+#
+#   [ID | -n LOCATION]
+#
+# - ID: Folder ID relative to the main package
+# - LOCATION: Location of the shared folder; can be a full package folder ID or
+#   or a raw WPS object ID in angle brackets (e.g. <WP_DESKTOP>)
+#
+# ID allows to select a package folder defined in the same spec file; LOCATION
+# allows to select a folder from another spec or an existing WPS folder.
+#
+# The selected folder must already exist (the existence of package folders
+# defined in other spec files will be checked via dependencies at install time).
+# Omitting ID will select the main package folder.
+#
+# Note that this macro is intended to share package folders across sub-packages
+# and across packages defined in other specs files. It is not recommended to
+# create package-specific objects in the existing WPS folders directly; create
+# objects in a package-specific folder first, and then create their shadows (or
+# a shadow of the package-specific folder) in those WPS folders.
+#
+%wps_pkg_shared_folder(n:)\
+%__wps_pkg_check_package\
+%__wps_pkg_reset_folder\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%{-n:%{?1:%{_error_loc %0: Cannot combine ID and LOCATION}}}\
+%global __wps_pkg_folder_id %{__wps_pkg_location %{-n*}%{!-n:%{name}%{?1:-%{1}}}}\
+%{nil}
+
+#
+# wps_pkg_app:
+#
+# Create a program object in the last created or selected package folder.
+#
+# Resulting WPS Object ID: RPM_<pkg>[_<ID>]_APP
+#
+# Arguments:
+#
+#   [ID] -t TITLE -f EXE [-i ICON] [-a ASSOCIATIONS] [-d STARTUPDIR]
+#     [-p PARAMETERS] [-e EXTRA]
+#
+# - ID: Package-unique application ID (can be omitted)
+# - TITLE: Folder title; use %{quote:TITLE} if TITLE contains spaces
+# - EXE: Full to the executable
+# - ICON: Icon file for the program object, relative to %{os2_icondir}
+# - ASSOCIATIONS: Associate a file filter with the program, for example: *.txt
+#   or *.txt,*.pdf,*.html
+# - STARTUPDIR: STARTUPDIR value for the program object
+# - PARAMETERS: PARAMETERS value for the program object (arguments for EXE); use
+#   %{quote:PARAMETERS} if PARAMETERS contains spaces, use (( and )) around all
+#   path values.
+# - EXTRA: Value to append to the end of the WPProgram setup string
+#
+# ID is usually omitted for a package default application.
+#
+%wps_pkg_app(f:t:a:i:d:p:e:)\
+%{!-f:%{_error_loc %0: Missing mandatory EXE parameter}}\
+%{!-t:%{_error_loc %0: Missing mandatory TITLE parameter}}\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%__wps_pkg_check_folder\
+%undefine __wps_pkg_app_id\
+%global __wps_pkg_obj_id %{?1:_%{1}}%{!?1:}\
+%global __wps_pkg_app_id RPM_%{__wps_pkg_package_id}%{__wps_pkg_obj_id}_APP\
+%global __wps_pkg_app_title %{-t*}\
+%global __wps_pkg_app_icon %{!-i:}%{-i:;ICONFILE=((%{os2_icondir}/%{-i*}))}\
+%global __wps_pkg_app_assoc %{!-a:}%{-a:;ASSOCFILTER=%{-a*}}\
+%global __wps_pkg_app_startupdir %{!-d:}%{-d:;STARTUPDIR=((%{-d*}))}\
+%global __wps_pkg_app_parameters %{!-p:}%{-p:;PARAMETERS=%{-p*}}\
+%global __wps_pkg_app_extra %{!-e:}%{-e:;%{-e*}}\
+%global __wps_pkg_app_name %{-f*}\
+%__wps_pkg_guard_package_use_of %{0} %{__wps_pkg_app_id}\
+%__wps_pkg_guard_spec_use_of %{0} %{__wps_pkg_folder_id}%{quote: + %{__wps_pkg_app_title}}\
+%__wps_pkg_object %{quote:%{__wps_pkg_app_id}:WPProgram|<%{__wps_pkg_app_id}>|<%{__wps_pkg_folder_id}>|TITLE=%{__wps_pkg_app_title};EXENAME=((%{__wps_pkg_app_name}))%{__wps_pkg_app_startupdir}%{__wps_pkg_app_parameters}%{__wps_pkg_app_icon}%{__wps_pkg_app_assoc}%{__wps_pkg_app_extra}}\
+%{nil}
+
+#
+# wps_pkg_app_shadow:
+#
+# Create a shadow of the program object created with the last %wps_pkg_app macro
+# in the given WPS destination.
+#
+# Resulting WPS Object ID: RPM_<pkg>[_<ID>]_APP_<LOCATION>_SHADOW
+#
+# Arguments:
+#
+#   [-d LOCATION]
+#
+# - LOCATION: Location of the shadow; can be a full package folder ID or or a
+#   raw WPS object ID in angle brackets; defaults to <WP_DESKTOP>
+#
+%wps_pkg_app_shadow(d:)\
+%__wps_pkg_check_folder\
+%{!?__wps_pkg_app_id:%{_error_loc %0: Missing preceding wps_pkg_app macro}}\
+%{?1:%{_error_loc %0: Too many positional arguments}}\
+%global __wps_pkg_app_shadowdest %{!-d:<WP_DESKTOP>}%{-d:%{-d*}}\
+%global __wps_pkg_app_shadowdest_id %{__wps_pkg_location %{__wps_pkg_app_shadowdest}}\
+%global __wps_pkg_app_shadow_id %{__wps_pkg_app_id}_%{__wps_pkg_app_shadowdest_id}_SHADOW\
+%__wps_pkg_guard_package_use_of %{0} %{__wps_pkg_app_shadow_id}\
+%__wps_pkg_object %{quote:%{__wps_pkg_app_shadow_id}:WPShadow|%{__wps_pkg_app_title}|<%{__wps_pkg_app_shadowdest_id}>|SHADOWID=<%{__wps_pkg_app_id}>}\
+%{nil}
+
+#
+# wps_pkg_readme:
+#
+# Create a shadow of the readme file in the last created or selected package
+# folder.
+#
+# Resulting WPS Object ID: RPM_<pkg>_README
+#
+# Arguments:
+#
+#   FILE
+#
+# - FILE: Relative path to the file in the package's doc directory
+#
+%wps_pkg_readme()\
+%{!?1:%{_error_loc %0: Missing mandatory FILE parameter}}\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%wps_pkg_file README -D %{quote:%{1}}\
+%{nil}
+
+#
+# wps_pkg_license:
+#
+# Create a shadow of the license file in the last created or selected package
+# folder.
+#
+# Resulting WPS Object ID: RPM_<pkg>_LICENSE
+#
+# Arguments:
+#
+#   FILE
+#
+# - FILE: Relative path to the file in the package's license directory
+#
+%wps_pkg_license()\
+%{!?1:%{_error_loc %0: Missing mandatory FILE parameter}}\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%wps_pkg_file LICENSE -L %{quote:%{1}}\
+%{nil}
+
+#
+# wps_pkg_copyright:
+#
+# Create a shadow of the copyright file in the last created or selected package
+# folder.
+#
+# Resulting WPS Object ID: RPM_<pkg>_COPYRIGHT
+#
+# Arguments:
+#
+#   FILE
+#
+# - FILE: Relative path to the file in the package's license directory
+#
+%wps_pkg_copyright()\
+%{!?1:%{_error_loc %0: Missing mandatory FILE parameter}}\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%wps_pkg_file COPYRIGHT -L %{quote:%{1}}\
+%{nil}
+
+#
+# wps_pkg_changelog:
+#
+# Create a shadow of the changelog file in the last created or selected package
+# folder.
+#
+# Resulting WPS Object ID: RPM_<pkg>_CHANGELOG
+#
+# Arguments:
+#
+#   FILE
+#
+# - FILE: Relative path to the file in the package %doc directory
+#
+%wps_pkg_changelog()\
+%{!?1:%{_error_loc %0: Missing mandatory FILE parameter}}\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%wps_pkg_file CHANGELOG -D %{quote:%{1}}\
+%{nil}
+
+#
+# wps_pkg_docdir:
+#
+# Create a shadow of the package's doc directory in the last created or selected
+# package folder.
+#
+# Resulting WPS Object ID: RPM_<pkg>_DOCDIR
+#
+# Arguments: none
+#
+%wps_pkg_docdir()\
+%{?1:%{_error_loc %0: Too many positional arguments}}\
+%wps_pkg_file DOCDIR -t Documentation -D %{quote:}\
+%{nil}
+
+#
+# wps_pkg_file:
+#
+# Create a shadow of the file in the last created or selected package folder.
+#
+# Resulting WPS Object ID: RPM_<pkg>_<ID>
+#
+# Arguments:
+#
+#   ID [-t TITLE] { -f FILE | -D DOCFILE | -L LICENSEFILE }
+#
+# - ID: Package-unique ID of the file
+# - TITLE: Optional title; use %{quote:TITLE} if TITLE contains spaces
+# - FILE: Full path to the file
+# - DOCFILE: Relative path to the file in the package's doc directory
+# - LICENSEFILE: Relative path to the file in the package's license directory
+#
+# The -f option takes precedence over the -D option which takes precedence over
+# the -L option, but one of them must be given.
+#
+# Note that specifying TITLE will not have any visible effect until a WPShadow
+# replacement that can show shadow titles (e.g. XShadow) is installed; the
+# standard WPShadow class ignores the shadow title and always shows the original
+# file name (or the name stored in the target file's .LONGNAME EA).
+#
+# Note that the following IDs are reserved and must not be used:
+#
+#  - FOLDER
+#  - APP
+#  - README
+#  - LICENSE
+#  - COPYRIGHT
+#  - CHANGELOG
+#  - DOCDIR
+#
+%wps_pkg_file(t:f:D:L:)\
+%{!?1:%{_error_loc %0: Missing mandatory ID parameter}}\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%__wps_pkg_check_folder\
+%global __wps_pkg_file %{-f*}%{!-f:%{-D:%{_docdir}/%{__wps_pkg_package_id}/%{-D*}}%{!-D:%{-L:%{_licensedir}/%{__wps_pkg_package_id}/%{-L*}}%{!-L:%{_error_loc %0: Missing mandatory FILE, DOCFILE or LICENSEFILE parameter}}}}\
+%global __wps_pkg_file_id RPM_%{__wps_pkg_package_id}_%{1}\
+%__wps_pkg_guard_package_use_of %{0} %{__wps_pkg_file_id}\
+%{-t:%__wps_pkg_guard_spec_use_of %{0} %{__wps_pkg_folder_id}%{quote: + %{-t*}}}\
+%__wps_pkg_object %{quote:%{__wps_pkg_file_id}:WPShadow|%{-t*}%{!-t:?}|<%{__wps_pkg_folder_id}>|SHADOWID=((%{__wps_pkg_file}))}\
+%{nil}
+
+#
+# wps_pkg_text_file_editor:
+#
+# Create a system text editor object in the last created or selected package
+# folder that opens the specified file.
+#
+# Resulting WPS Object ID: RPM_<pkg>_<ID>_EDITOR
+#
+# Arguments:
+#
+#   ID [-t TITLE] -f FILE
+#
+# - ID: Package-unique ID of the file editor
+# - TITLE: Optional title; use %{quote:TITLE} if TITLE contains spaces
+# - FILE: Full path to the file
+#
+# If TITLE is not given, "Edit NAME" is used as a title where NAME is the file
+# name.
+#
+%wps_pkg_text_file_editor(t:f:)\
+%{!?1:%{_error_loc %0: Missing mandatory ID parameter}}\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%__wps_pkg_check_folder\
+%global __wps_pkg_file %{-f*}%{!-f:%{_error_loc %0: Missing mandatory FILE parameter}}\
+%global __wps_pkg_file_id RPM_%{__wps_pkg_package_id}_%{1}_EDITOR\
+%global __wps_pkg_file_title %{-t*}%{!-t:Edit %{basename:%{__wps_pkg_file}}}\
+%__wps_pkg_guard_package_use_of %{0} %{__wps_pkg_file_id}\
+%__wps_pkg_guard_spec_use_of %{0} %{__wps_pkg_folder_id}%{quote: + %{__wps_pkg_file_title}}\
+%__wps_pkg_object %{quote:%{__wps_pkg_file_id}:WPProgram|<%{__wps_pkg_file_id}>|<%{__wps_pkg_folder_id}>|TITLE=%{__wps_pkg_file_title};EXENAME=((%{wps_system_text_editor}));PARAMETERS="((%{__wps_pkg_file}))"}\
+%{nil}
+
+#
+# wps_pkg_text_file_viewer:
+#
+# Create a system text editor object in the last created or selected package
+# folder that opens the specified file in read-only mode.
+#
+# Resulting WPS Object ID: RPM_<pkg>_<ID>_VIEWER
+#
+# Arguments:
+#
+#   ID [-t TITLE] -f FILE
+#
+# - ID: Package-unique ID of the file viewer
+# - TITLE: Optional title; use %{quote:TITLE} if TITLE contains spaces
+# - FILE: Full path to the file
+#
+# If TITLE is not given, "View NAME" is used as a title where NAME is the file
+# name.
+#
+%wps_pkg_text_file_viewer(t:f:)\
+%{!?1:%{_error_loc %0: Missing mandatory ID parameter}}\
+%{?2:%{_error_loc %0: Too many positional arguments}}\
+%__wps_pkg_check_folder\
+%global __wps_pkg_file %{-f*}%{!-f:%{_error_loc %0: Missing mandatory FILE parameter}}\
+%global __wps_pkg_file_id RPM_%{__wps_pkg_package_id}_%{1}_VIEWER\
+%global __wps_pkg_file_title %{-t*}%{!-t:View %{basename:%{__wps_pkg_file}}}\
+%__wps_pkg_guard_package_use_of %{0} %{__wps_pkg_file_id}\
+%__wps_pkg_guard_spec_use_of %{0} %{__wps_pkg_folder_id}%{quote: + %{__wps_pkg_file_title}}\
+%__wps_pkg_object %{quote:%{__wps_pkg_file_id}:WPProgram|<%{__wps_pkg_file_id}>|<%{__wps_pkg_folder_id}>|TITLE=%{__wps_pkg_file_title};EXENAME=((%{wps_system_text_editor}));PARAMETERS=/read "((%{__wps_pkg_file}))"}\
+%{nil}
+
+#
+# wps_pkg_manifest:
+#
+# Installed manifest file for a package that uses %wps_pkg* macros.
+#
+# Must be added to the package's %files section exactly once.
+#
+# Arguments: none
+#
+%wps_pkg_manifest()\
+%{?1:%{_error_loc %0: Too many positional arguments}}\
+%{!?buildfeature_package_context:%{_error_loc %0: Requires BuildFeatures: package-context}}\
+%{!?package_section_files:%{_error_loc %0: Can appear only in files context}}\
+%global __wps_pkg_package_id %{package_name}\
+%global __wps_pkg_package_key %{_safe_macro_name %{__wps_pkg_package_id}}\
+%{expand:%%{!?__wps_pkg_defined_%{__wps_pkg_package_key}:%%{_error_loc %0: Missing wps_pkg macro for package %{__wps_pkg_package_id} in install section}}}\
+%{expand:%%{?__wps_pkg_manifest_%{__wps_pkg_package_key}:%%{_error_loc %0: Duplicate use for package %{__wps_pkg_package_id}}}}\
+%{expand:%%global __wps_pkg_manifest_%{__wps_pkg_package_key} 1}\
+%global __wps_pkg_evr %{lua:print((rpm.expand("%{package_evr}"):gsub(":", "@")))}\
+%global __wps_pkg_manifests %{?__wps_pkg_manifests:%{__wps_pkg_manifests}|}%{package_name}:%{__wps_pkg_evr}\
+%{os2_wps_manifestdir}/%{package_name}@%{__wps_pkg_evr}.wps-obj\
+%{nil}
+
+#
+# Internal macros
+#
+
+%__wps_pkg_check_install\
+%{!?buildfeature_package_context:%{_error_loc %0: Requires BuildFeatures: package-context}}\
+%{!?package_section_install:%{_error_loc %0: Can appear only in install context}}\
+%{nil}
+
+%__wps_pkg_check_package\
+%__wps_pkg_check_install\
+%{!?__wps_pkg_package_id:%{_error_loc %0: Missing preceding wps_pkg macro}}\
+%{nil}
+
+%__wps_pkg_check_folder\
+%__wps_pkg_check_package\
+%{!?__wps_pkg_folder_id:%{_error_loc %0: Missing preceding wps_pkg_folder, wps_pkg_subfolder or wps_pkg_shared_folder macro}}\
+%{nil}
+
+%__wps_pkg_reset_folder\
+%{!?__wps_pkg_subfolder:%{?__wps_pkg_subfolder_parent_id:%{_error_loc %0: Unbalanced wps_pkg_subfolder and wps_pkg_subfolder_pop macros}}}\
+%undefine __wps_pkg_folder_id\
+%undefine __wps_pkg_folder_owned\
+%undefine __wps_pkg_app_id\
+%{nil}
+
+%__wps_pkg_reset_package\
+%__wps_pkg_reset_folder\
+%undefine __wps_pkg_package_id\
+%{nil}
+
+%__wps_pkg_guard_spec_use_of()\
+%global __wps_pkg_spec_obj_key %{_safe_macro_name %{quote:%{2}}}\
+%{expand:%%{?__wps_pkg_seen_%{__wps_pkg_spec_obj_key}:%%{_error_loc %1: Duplicate use of Object ID %{2} in this spec}}}\
+%{expand:%%global __wps_pkg_seen_%{__wps_pkg_spec_obj_key} 1}\
+%{nil}
+
+%__wps_pkg_guard_package_use_of()\
+%global __wps_pkg_package_obj_key %{__wps_pkg_package_key}%{_safe_macro_name %{quote:%{2}}}\
+%{expand:%%{?__wps_pkg_seen_%{__wps_pkg_package_obj_key}:%%{_error_loc %1: Duplicate use of Object ID %{2} in package %{__wps_pkg_package_id}}}}\
+%{expand:%%global __wps_pkg_seen_%{__wps_pkg_package_obj_key} 1}\
+%{nil}
+
+%__wps_pkg_location() %{lua:local s = rpm.expand("%{1}"); print(s:match("^<(.*)>$") or ("RPM_" .. s .. "_FOLDER"))}
+
+%__wps_pkg_object()\
+printf '%s\\n' %{_shescape %{quote:%{*}}} >> '%{buildroot}%{os2_wps_manifestdir}/%{__wps_pkg_package_id}'\
+%{nil}
