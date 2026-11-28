@@ -11,7 +11,8 @@
  *        wps-object /deleteall PACKAGE[:EVR]
  *        wps-object /recreateall PACKAGE[:EVR]
  *        wps-object /setdata NAME SETUP
- *        wps-object /move SOURCE DESTINATION
+ *        wps-object /move NAME DESTINATION
+ *        wps-object /construct SPECIFICATION
  *        wps-object /destroy NAME
  *
  * PACKAGE is a name of the RPM package. EVR is an [epoch:]version[-release] or
@@ -72,19 +73,17 @@
  * regular files and should not be used on objects associated with packages
  * because the new configuration is not stored in wps-object state files.
  *
- * /move is a service command to move objects to another location. SOURCE and
- * DESTINATION are either object IDs in angle brackets or full paths to files,
- * but DESTINATION must be a folder object or a regular directory. This command
- * is intended for migration, it doesn't change package and object associations
- * in wps-object state files, and generally should not be used.
+ * /move, /construct and /destroy are a service commands to move objects to
+ * another location, construct or destroy them. NAME and DESTINATION are either
+ * object IDs in angle brackets or full paths to files, but DESTINATION must be
+ * a folder object or a regular directory. SETUP in SPECIFICATION should contain
+ * OBJECTID. These commands are intended for migration, they don't change
+ * package and object associations in wps-object state files, and generally
+ * should not be used.
  *
- * /destroy is a service command to unconditionally destroy WPS objects. NAME is
- * either an object ID in angle brackets or a full path to a file. This command
- * is intended for migration, it doesn't change package and object associations
- * in wps-object state files, and generally should not be used. WARNING:
- * destroying a folder will also destroy all objects in that folder (unless some
- * of them has NODELETE=YES in setup which prevents destruction); this action is
- * NOT recoverable.
+ * WARNING: If NAME for /destroy is a folder, it will also destroy all objects
+ * in that folder (unless some of them has NODELETE=YES in setup which prevents
+ * destruction); this action is NOT recoverable.
  * 
  * Some object parameters (the LOCATION string or parts of the SETUP string such
  * as EXENAME) require valid OS/2 path strings as values, with back slashes
@@ -126,8 +125,7 @@
  * - Make /create < FILE and /delete < FILE process all entries on errors.
  * - Add package EVR support to properly handle upgrades and downgrades.
  * - Support setting .LONGNAME for WPShadow on regular files.
- * - Add /setdata command.
- * - Add /move and /destroy commands.
+ * - Add /setdata command, /move, /construct and /destroy commands.
  *
  * Version: 1.1 - 2017-02-09
  * - Fix object deletion (wrong hash map indexing).
@@ -246,6 +244,11 @@ Main: procedure expose (Globals)
         name = G.Args.2
         setup = G.Args.3
     end
+    else if (cmd == 'CO') then do
+        if (G.Args.0 < 2) then
+            call ErrorExit 'Missing object specification'
+        spec = G.Args.2
+    end
     else if (cmd == 'MV') then do
         if (G.Args.0 < 2) then
             call ErrorExit 'Missing source object name'
@@ -316,22 +319,35 @@ Main: procedure expose (Globals)
 
     G.LogFile = G.UX || FixPath(G.LogFile)
 
-    if (cmd == 'SD' | cmd == 'DT') then do
+    if (cmd == 'SD' | cmd == 'CO' | cmd == 'DT') then do
         if (\G.SkipWPS) then do
-            if (left(name, 1) \== '<') then
-                name = ExpandUnixRoot(name)
-            if (cmd == 'SD') then do
-                setup = ExpandUnixRoot(setup)
-                rc = SysSetObjectData(name, setup)
-                call Log 'SETDATA 'name setup' = 'rc
+            if (cmd == 'CO') then do
+                spec = ExpandUnixRoot(spec)
+                parse var spec class'|'title'|'location'|'setup'|'option
+                if (class == '' | title == '' | location == '') then
+                    call ErrorExit 'Invalid specification "'spec'"'
+                if (option == '') then option = 'U'
+                rc = SysCreateObject(class, title, location, setup, option)
+                call Log 'CONSTRUCT 'spec' = 'rc
                 if (rc \= 1) then
-                    call ErrorExit 'Failed to set data for 'name
+                    call ErrorExit 'Failed to construct "'spec'"'
             end
             else do
-                rc = SysDestroyObject(name)
-                call Log 'DESTROY 'name' = 'rc
-                if (rc \= 1) then
-                    call ErrorExit 'Failed to destroy 'name
+                if (left(name, 1) \== '<') then
+                    name = ExpandUnixRoot(name)
+                if (cmd == 'SD') then do
+                    setup = ExpandUnixRoot(setup)
+                    rc = SysSetObjectData(name, setup)
+                    call Log 'SETDATA 'name setup' = 'rc
+                    if (rc \= 1) then
+                        call ErrorExit 'Failed to set data for 'name
+                end
+                else do
+                    rc = SysDestroyObject(name)
+                    call Log 'DESTROY 'name' = 'rc
+                    if (rc \= 1) then
+                        call ErrorExit 'Failed to destroy 'name
+                end
             end
         end
         exit 0
@@ -559,7 +575,7 @@ CreateObject: procedure expose (Globals)
         i = pos('SHADOWID=', setup) /* len = 9 */
         if (i > 1) then if (substr(setup, i - 1, 1) \== ';') then i = 0
         if (i > 0) then do
-            parse value substr(setup, i + 9) with shadowPath';'_
+            parse value substr(setup, i + 9) with shadowPath';'.
             if (left(shadowPath, 1) \== '<') then do
                 shadowPath = FixPath(shadowPath)
                 file = shadowPath
@@ -951,7 +967,7 @@ Replace: procedure expose (Globals)
 /**
  *  Returns a list of all words from the string as a stem.
  *  Delimiters are spaces, tabs and new line characters.
- *  Words containg spaces must be enclosed with double
+ *  Words containing spaces must be enclosed with double
  *  quotes. Double quote symbols that need to be a part
  *  of the word, must be doubled.
  *
