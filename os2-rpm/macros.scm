@@ -65,7 +65,7 @@ unzip -oqq '%SOURCE0'\
 # GitHub
 
 %__scm_source_github\
-%{!?__source_rev:%{error:%0: Revision in %%scm_source is required for GitHub}%{quit}}\
+%{!?__source_rev:%{_error_loc %0: Revision in %%scm_source is required for GitHub}%{quit}}\
 BuildRequires: curl gawk\
 %{nil}
 
@@ -130,7 +130,7 @@ fi\
 # Local directory
 
 %__scm_source_dir\
-%{!?__scm_source_keep:%{error:%0: dir: __scm_source_keep must be defined}}\
+%{!?__scm_source_keep:%{_error_loc %0: dir: __scm_source_keep must be defined}}\
 %global _builddir %{__source_url}\
 %global __scm_source_skip 1\
 %{nil}
@@ -156,16 +156,16 @@ fi\
 %scm_source()\
 %{!?__scm_defined:\
 %global __scm_defined 1\
-%{?SOURCE0:%{error:%0: Source tag is already set to '%SOURCE0'}%{quit}}\
+%{?SOURCE0:%{_error_loc %0: Source tag is already set to '%SOURCE0'}%{quit}}\
 %{!?__source_scm:%{?1:%global __source_scm %1}}\
 %{!?__source_url:%{?2:%global __source_url %2}}\
 %{!?__source_rev:%{?3:%global __source_rev %3}}\
-%{!?__source_url:%{error:%0: Missing URL}%{quit}}\
-%{expand:%%{!?__scm_source_%{__source_scm}:%%{error:%0: Invalid SCM type: '%{__source_scm}'}%{quit}}}\
-%{expand:%%{!?__scm_setup_%{__source_scm}:%%{error:%0: Missing %%__scm_setup_%{__source_scm} macro}%{quit}}}\
+%{!?__source_url:%{_error_loc %0: Missing URL}%{quit}}\
+%{expand:%%{!?__scm_source_%{__source_scm}:%%{_error_loc %0: Invalid SCM type: '%{__source_scm}'}%{quit}}}\
+%{expand:%%{!?__scm_setup_%{__source_scm}:%%{_error_loc %0: Missing %%__scm_setup_%{__source_scm} macro}%{quit}}}\
 %{expand:%%{__scm_source_%{__source_scm}}}\
 %{!?__scm_source_skip:\
-%{expand:%%{!?__scm_setup_rev_id_%{__source_scm}:%%{error:%0: Missing %%__scm_setup_rev_id_%{__source_scm} macro}%{quit}}}\
+%{expand:%%{!?__scm_setup_rev_id_%{__source_scm}:%%{_error_loc %0: Missing %%__scm_setup_rev_id_%{__source_scm} macro}%{quit}}}\
 BuildRequires: zip unzip\
 %global __source_dir %{name}\
 Source: %{__source_dir}.zip\
@@ -185,7 +185,7 @@ Source: %{__source_dir}.zip\
 #   type)
 #
 %scm_setup(A:)\
-%{!?__scm_defined:%{error:%0: Missing %%scm_source specification}%{quit}}\
+%{!?__scm_defined:%{_error_loc %0: Missing %%scm_source specification}%{quit}}\
 %{!?__scm_source_skip:\
 %{!?__scm_source_keep:\
 %setup -n "%{__source_dir}" -Tc\

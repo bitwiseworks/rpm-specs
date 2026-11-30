@@ -13,6 +13,11 @@
 # Order: TMPDIR, TMP (where /tmp is rewritten to), TEMP, /var/tmp
 %_tmppath %os2_fwdslashes %{lua:print(os.getenv("TMPDIR") or os.getenv("TMP") or os.getenv("TEMP") or rpm.expand("%{_var}/tmp"))}
 
+# Autoconf doesn't detect those, override manually
+%_shlibext .dll
+%_shlibextmask .dll
+%_implibext _dll.a
+
 # OS/2 boot drive's root dir
 %_os2_drive /@system_drive
 

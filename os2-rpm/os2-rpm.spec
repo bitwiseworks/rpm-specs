@@ -1,7 +1,7 @@
 Summary: OS/2 specific RPM macros and scripts
 Name: os2-rpm
-Version: 2
-Release: 2%{?dist}
+Version: 3.0
+Release: 1%{?dist}
 License: GPLv2+
 Group: Development/System
 Vendor: bww bitwise works GmbH
@@ -406,10 +406,13 @@ fi
 #------------------------------------------------------------------------
 
 %changelog
+* Sun Nov 29 2026 Dmitrii Kuminov <coding@dmik.org> 3.0-1
 - Bump minimum rpm version to 4.15.1-10 (package-context addon, _shlibext)
 - Use _rpmmacrodir for macros.d location
+- Redefine _shlibext/_shlibextmask to .dll, _implibext to _dll.a on OS/2
 - Set _readonly_docfiles to 1 on OS/2
 - Add _safe_macro_name, _error_loc, _main_evr and _evr_cmp and _shescape macros
+- Use _error_loc in macros.scm
 - Add __realpath2 and os2_realpath2* macros
 - Add _os2_drive, _os2_os2dir, _os2_sysdir, _os2_sysconfig macros
 - Move macros.wps and macros.cfg to os2-rpm-build (not a runtime dependency)
