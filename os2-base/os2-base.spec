@@ -1,17 +1,20 @@
-
-Summary: OS/2 - eComStation 2.0 - ArcaOS 5.0 base
+Summary: OS/2 - eComStation 2.0 / ArcaOS 5.0 base
 Name: os2-base
-Version: 0.0.1
-Release: 3%{?dist}
+Version: 0.1.0
+Release: 1%{?dist}
 
 License: free
 
 Requires: os2-release
 
-# For os2_expand_unixroot
-BuildRequires: os2-rpm >= 1-2
-Requires: os2-rpm >= 1-2
-Requires: libc >= 1:0.1.0-1
+BuildFeatures: package-context
+BuildRequires: rpm_macro(cube_begin)
+Requires(post,postun): os2-rpm-cube
+# RPM has a bug and does not promote dependencies of scriptlet requirements to
+# scriptlets, so in some circular dependency resolutions it may run them before
+# these requirements are installed. Any transaction involving os2-base has a
+# circular dependency, so enforce os2-rpm-cube requirements manually.
+Requires(post,postun): coreutils %{_bindir}/realpath2.exe
 
 Provides: ansicall.dll
 Provides: asiacol.dll
@@ -242,16 +245,53 @@ Provides: wpstkmou.dll
 Provides: wpstkmri.dll
 Provides: wpvidsys.dll
 
+Provides: %{name}-wps = %{version}-%{release}
+Provides: wps_object(WP_APPSFOLDER)
+Provides: wps_object(WP_ASSISTANCE)
+Provides: wps_object(WP_CONFIG)
+Provides: wps_object(WP_CONNECTIONSFOLDER)
+Provides: wps_object(WP_COOLURLSFOLDER)
+Provides: wps_object(WP_DESKTOP)
+Provides: wps_object(WP_DEVFLDR)
+Provides: wps_object(WP_DIALUPTOOLS)
+Provides: wps_object(WP_DRIVES)
+Provides: wps_object(WP_INETTOOLS)
+Provides: wps_object(WP_INSTREMFOLDER)
+Provides: wps_object(WP_PRINTERSFOLDER)
+Provides: wps_object(WP_PROGRAMSFOLDER)
+Provides: wps_object(WP_PROMPTS)
+Provides: wps_object(WP_START)
+Provides: wps_object(WP_TEMPS)
+Provides: wps_object(WP_TOOLS)
+
 %description
 Virtual package for OS/2 base shared libraries packaging.
 
 %package unixtools-path
-License:        free
-Summary:        Makes unix tools from findutils and coreutils first in PATH.
+License: free
+Summary: Make Unix tools with conflicting names first in system PATH
+BuildArch: noarch
+Requires: %{name} = %{version}-%{release}
+Requires(post): os2-rpm-cube
+Requires(postun): os2-rpm-cube
 
 %description unixtools-path
-Adds /@unixroot/usr/libexec/bin at beginning of system PATH, to allow conflicting
-tools from findutils and coreutils to be used instead of default OS/2 tools.
+Adds the directory with Unix tools whose names match the names of the standard
+OS/2 tools at the beginning of the system PATH, to allow Unix tools to be used
+instead.
+
+%package unixshells
+License: free
+Summary: Add common Unix shell definitions to system environment
+BuildArch: noarch
+Requires: %{name} = %{version}-%{release}
+Requires(post): os2-rpm-cube
+Requires(postun): os2-rpm-cube
+Requires: %{_bindir}/sh.exe
+
+%description unixshells
+Adds SHELL, EMXSHELL, MAKESHELL and EXECSHELL definitions with the default
+Posix shell to the system environment.
 
 
 %prep
@@ -271,65 +311,78 @@ echo pentium4-OS/2-OS/2 > $RPM_BUILD_ROOT%{_sysconfdir}/rpm/platform
 
 
 %files
-%defattr(-,root,root,-)
 %config(noreplace) %{_sysconfdir}/rpm/platform
 %dir %{os2_bookdir}
 %dir %{os2_helpdir}
 %dir %{os2_langdir}
 
 %files unixtools-path
-%defattr(-,root,root,-)
+# no files in a virtual package
+
+%files unixshells
 # no files in a virtual package
 
 
-%post -e
-if [ "$1" = 1 ] ; then
-#execute only on first install
-%cube {ADDSTRING "%{os2_dos_path %{_sbindir};%{_bindir}};" IN "SET PATH=" (FIRST IFNEW BEFORE RS(%%)} %%{os2_config_sys} %%{os2_config_sys}.yum > NUL
-%cube {ADDSTRING "%{os2_dos_path %{_libdir}};" IN "LIBPATH=" (FIRST IFNEW BEFORE RS(%%)} %%{os2_config_sys} > NUL
-%cube {DELLINE "SET UNIXROOT="} %%{os2_config_sys} > NUL
-%cube {ADDLINE "SET UNIXROOT=%UNIXROOT%" (ALWAYS)} %%{os2_config_sys} > NUL
-fi
-%cube {ADDLINE "SET TERM=os2" (IFNOT "SET TERM=")} %%{os2_config_sys} > NUL
-%cube {ADDLINE "REM [ Default shell values ]" (IFNOT "REM [ Default shell values ]")} %%{os2_config_sys} > NUL
-%cube {ADDLINE "SET SHELL=%%{os2_expand_unixroot %%{_bindir}/sh.exe}" (IFNOT "SET SHELL=")} %%{os2_config_sys} > NUL
-%cube {ADDLINE "SET EMXSHELL=%%{os2_expand_unixroot %%{_bindir}/sh.exe}" (IFNOT "SET EMXSHELL=")} %%{os2_config_sys} > NUL
-%cube {ADDLINE "SET CONFIG_SHELL=%%{os2_expand_unixroot %%{_bindir}/sh.exe}" (IFNOT "SET CONFIG_SHELL=")} %%{os2_config_sys} > NUL
-%cube {ADDLINE "SET MAKESHELL=%%{os2_expand_unixroot %%{_bindir}/sh.exe}" (IFNOT "SET MAKESHELL=")} %%{os2_config_sys} > NUL
-%cube {ADDLINE "SET EXECSHELL=%%{os2_expand_unixroot %%{_bindir}/sh.exe}" (IFNOT "SET EXECSHELL=")} %%{os2_config_sys} > NUL
-%cube {ADDLINE "REM [ Temporary directory ]" (IFNOT "REM [ Temporary directory ]")} %%{os2_config_sys} > NUL
-%cube {ADDLINE "SET TMP=%{os2_dos_path /@unixroot/var/tmp}" (IFNOT "SET TMP=")} %%{os2_config_sys} > NUL
-%cube {ADDLINE "SET TEMP=%{os2_dos_path /@unixroot/var/tmp}" (IFNOT "SET TEMP=")} %%{os2_config_sys} > NUL
-%cube {ADDLINE "SET TMPDIR=%{os2_dos_path /@unixroot/var/tmp}" (IFNOT "SET TMPDIR=")} %%{os2_config_sys} > NUL
-%cube {ADDSTRING "%{os2_dos_path %{os2_bookdir}};" IN "SET BOOKSHELF=" (FIRST IFNEW BEFORE RS(%%)} %%{os2_config_sys} > NUL
-%cube {ADDSTRING "%{os2_dos_path %{os2_helpdir}};" IN "SET HELP=" (FIRST IFNEW BEFORE RS(%%)} %%{os2_config_sys} > NUL
-%cube {ADDSTRING "%{os2_dos_path %{os2_langdir}};" IN "SET DPATH=" (FIRST IFNEW BEFORE RS(%%)} %%{os2_config_sys} > NUL
+%post
+%{__mkdir_p} %{_var}/tmp
+%cube_sysconfig_begin -R
+REPLINE "SET UNIXROOT=" WITH "SET UNIXROOT=%UNIXROOT%" (ALL ADDBOTTOM RS(%%))
+ADDSTRING "((%{_sbindir}));((%{_bindir}));" IN "SET PATH=" (ALL IFNEW BEFORE)
+ADDSTRING "((%{_libdir}));" IN "LIBPATH=" (ALL IFNEW BEFORE)
+ADDSTRING "((%{os2_bookdir}));" IN "SET BOOKSHELF=" (ALL IFNEW BEFORE)
+ADDSTRING "((%{os2_helpdir}));" IN "SET HELP=" (ALL IFNEW BEFORE)
+ADDSTRING "((%{os2_langdir}));" IN "SET DPATH=" (ALL IFNEW BEFORE)
+ADDLINE "SET TERM=os2" (IFNOT "SET TERM=")
+ADDLINE "SET TMP=((%{_var}/tmp))" (IFNOT "SET TMP=")
+ADDLINE "SET TEMP=((%{_var}/tmp))" (IFNOT "SET TEMP=")
+ADDLINE "SET TMPDIR=((%{_var}/tmp))" (IFNOT "SET TMPDIR=")
+%cube_sysconfig_end
 
-%postun -e
-if [ "$1" = 0 ] ; then
-#execute only on last uninstall
-%cube {DELSTRING "%{os2_dos_path %{_sbindir};%{_bindir}};" IN "SET PATH=" (FIRST IFNEW BEFORE RS(%%)} %%{os2_config_sys} > NUL
-%cube {DELSTRING "%{os2_dos_path %{_libdir}};" IN "LIBPATH=" (FIRST IFNEW BEFORE RS(%%)} %%{os2_config_sys} > NUL
-%cube {DELLINE "SET UNIXROOT="} %%{os2_config_sys} > NUL
-%cube {DELSTRING "%{os2_dos_path %{os2_bookdir}};" IN "SET BOOKSHELF=" (FIRST} %%{os2_config_sys} > NUL
-%cube {DELSTRING "%{os2_dos_path %{os2_helpdir}};" IN "SET HELP=" (FIRST} %%{os2_config_sys} > NUL
-%cube {DELSTRING "%{os2_dos_path %{os2_langdir}};" IN "SET DPATH=" (FIRST} %%{os2_config_sys} > NUL
-fi
+%postun
+%cube_sysconfig_begin
+DELSTRING "((%{_sbindir}));((%{_bindir}));" IN "SET PATH=" (ALL)
+DELSTRING "((%{_libdir}));" IN "LIBPATH=" (ALL)
+DELSTRING "((%{os2_bookdir}));" IN "SET BOOKSHELF=" (ALL)
+DELSTRING "((%{os2_helpdir}));" IN "SET HELP=" (ALL)
+DELSTRING "((%{os2_langdir}));" IN "SET DPATH=" (ALL)
+%cube_sysconfig_end
 
-%post unixtools-path -e
-if [ "$1" = 1 ] ; then
-#execute only on first install
-%cube {ADDSTRING "%UNIXROOT%\usr\libexec\bin;" IN "SET PATH=" (FIRST IFNEW BEFORE RS(%%)} %%{os2_config_sys} %%{os2_config_sys}.yum > NUL
-fi
+%post unixtools-path
+%cube_sysconfig_begin -R
+ADDSTRING "((%{_libexecdir}/bin));" IN "SET PATH=" (ALL IFNEW BEFORE)
+%cube_sysconfig_end
 
-%postun unixtools-path -e
-if [ "$1" = 0 ] ; then
-#execute only on last uninstall
-%cube {DELSTRING "%UNIXROOT%\usr\libexec\bin;" IN "SET PATH=" (FIRST IFNEW BEFORE RS(%%)} %%{os2_config_sys} > NUL
-fi
+%postun unixtools-path
+%cube_sysconfig_begin
+DELSTRING "((%{_libexecdir}/bin));" IN "SET PATH=" (ALL)
+%cube_sysconfig_end
+
+%post unixshells
+%cube_sysconfig_begin -R
+ADDLINE "SET SHELL=((%{_bindir}/sh.exe))" (IFNOT "SET SHELL=")
+ADDLINE "SET EMXSHELL=((%{_bindir}/sh.exe))" (IFNOT "SET EMXSHELL=")
+ADDLINE "SET MAKESHELL=((%{_bindir}/sh.exe))" (IFNOT "SET MAKESHELL=")
+ADDLINE "SET EXECSHELL=((%{_bindir}/sh.exe))" (IFNOT "SET EXECSHELL=")
+%cube_sysconfig_end
+
+%postun unixshells
+%cube_sysconfig_begin
+DELLINE "SET SHELL=((%{_bindir}/sh.exe))" EXACT (ALL)
+DELLINE "SET EMXSHELL=((%{_bindir}/sh.exe))" EXACT (ALL)
+DELLINE "SET MAKESHELL=((%{_bindir}/sh.exe))" EXACT (ALL)
+DELLINE "SET EXECSHELL=((%{_bindir}/sh.exe))" EXACT (ALL)
+%cube_sysconfig_end
 
 
 %changelog
+* Sun Nov 29 2026 Dmitrii Kuminov <coding@dmik.org> 0.1.0-1
+- Provide virtual wps sub-package with standard WPS objects
+- Create /var/tmp if it does not exist
+- Replace raw cube CONFIG.SYS calls with cube_sysconfig_* macros
+- Add unixshells sub-package with shell definitions
+- Drop CONFIG_SHELL from unixshells (derived from SHELL by current Autotools)
+- Set noarch for unixtools-path and unishells sub-packages
+
 * Tue Sep 28 2021 Dmitriy Kuminov <coding@dmik.org> 0.0.1-3
 - Set pentium4 as defalut platform.
 
