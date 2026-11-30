@@ -62,7 +62,7 @@
 
 # Do not forget to bump pam_ssh_agent_auth release if you rewind the main package release to 1
 %global openssh_ver 8.4p1
-%global openssh_rel 5
+%global openssh_rel 6
 %global pam_ssh_agent_ver 0.10.4
 %global pam_ssh_agent_rel 1
 
@@ -86,7 +86,6 @@ Source10: sshd.socket
 Source11: sshd.service
 Source12: sshd-keygen@.service
 Source13: sshd-keygen
-Source14: sshd.tmpfiles
 Source15: sshd-keygen.target
 
 #https://bugzilla.mindrot.org/show_bug.cgi?id=2581
@@ -145,10 +144,6 @@ Patch707: openssh-7.7p1-redhat.patch
 Patch711: openssh-7.8p1-UsePAM-warning.patch
 # make aes-ctr ciphers use EVP engines such as AES-NI from OpenSSL
 Patch712: openssh-6.3p1-ctr-evp-fast.patch
-# add cavs test binary for the aes-ctr
-Patch713: openssh-6.6p1-ctr-cavstest.patch
-# add SSH KDF CAVS test driver
-Patch714: openssh-6.7p1-kdf-cavs.patch
 
 # GSSAPI Key Exchange (RFC 4462 + RFC 8732)
 # from https://github.com/openssh-gsskex/openssh-gsskex/tree/fedora/master
@@ -213,12 +208,10 @@ Patch967: openssh-8.4p1-ssh-copy-id.patch
 Patch968: openssh-8.4p1-sandbox-seccomp.patch
 # https://bugzilla.mindrot.org/show_bug.cgi?id=3213
 Patch969: openssh-8.4p1-debian-compat.patch
-
 %else
 Vendor: bww bitwise works GmbH
-
-#scm_source github http://github.com/bitwiseworks/%{name}-portable V_8_4_P1-os2
-%scm_source git e:/Trees/%{name}/git master-os2
+%scm_source github http://github.com/bitwiseworks/%{name}-os2 V_8_4_P1-os2-1
+Source1: openssh-server.sh
 %endif
 
 License: BSD
@@ -243,6 +236,8 @@ BuildRequires: pam-devel
 %else
 BuildRequires: autoconf, automake, perl, zlib-devel
 BuildRequires: groff
+BuildRequires: libc-devel, libcx-devel, pthread-devel
+BuildRequires: openssl-devel-engine
 %endif
 BuildRequires: openssl-devel >= 0.9.8j
 %if !0%{?os2_version}
@@ -256,6 +251,7 @@ BuildRequires: libfido2-devel
 %endif
 Recommends: p11-kit
 Obsoletes: openssh-ldap < 8.3p1-4
+Obsoletes: openssh-cavs < 8.4p1-5
 
 %if %{kerberos5}
 BuildRequires: krb5-devel
@@ -274,9 +270,18 @@ BuildRequires: audit-libs >= 1.0.8
 
 %if !0%{?os2_version}
 BuildRequires: xauth
-%endif
 # for tarball signature verification
 BuildRequires: gnupg2
+%endif
+
+%if 0%{?os2_version}
+# WPS objects
+BuildFeatures: package-context
+BuildRequires: rpm_macro(wps_pkg)
+Requires: os2-rpm-wps
+# for openssh-server.sh launcher
+BuildRequires: rpm_macro(libc_script_launcher_package)
+%endif
 
 %package clients
 Summary: An open source SSH client applications
@@ -295,6 +300,13 @@ Requires: crypto-policies >= 20200610-1
 %{?systemd_requires}
 %else
 Requires: klusrmgr >= 1.2.0
+# for openssh-server.sh
+Requires: %{_bindir}/gawk
+Requires: %{_bindir}/realpath2.exe
+# always install the launcher with the server package
+Requires: %{name}-server-exe = %{version}-%{release}
+# for log viewer WPS object
+Requires: %{_bindir}/less.exe
 %endif
 
 %if !0%{?os2_version}
@@ -306,12 +318,6 @@ Requires: openssh = %{version}-%{release}
 %package askpass
 Summary: A passphrase dialog for OpenSSH and X
 Requires: openssh = %{version}-%{release}
-
-%if !0%{?os2_version}
-%package cavs
-Summary: CAVS tests for FIPS validation
-Requires: openssh = %{version}-%{release}
-%endif
 
 %if %{pam_ssh_agent}
 %package -n pam_ssh_agent_auth
@@ -357,12 +363,6 @@ OpenSSH is a free version of SSH (Secure SHell), a program for logging
 into and executing commands on a remote machine. This package contains
 an X11 passphrase dialog for OpenSSH.
 
-%if !0%{?os2_version}
-%description cavs
-This package contains test binaries and scripts to make FIPS validation
-easier. Now contains CTR and KDF CAVS test driver.
-%endif
-
 %if %{pam_ssh_agent}
 %description -n pam_ssh_agent_auth
 This package contains a PAM module which can be used to authenticate
@@ -374,6 +374,7 @@ The module is most useful for su and sudo service stacks.
 %endif
 
 %if 0%{?os2_version}
+%libc_script_launcher_package server %{_sbindir}/openssh-server
 %debug_package
 %endif
 
@@ -410,8 +411,6 @@ popd
 %patch707 -p1 -b .redhat
 %patch711 -p1 -b .log-usepam-no
 %patch712 -p1 -b .evp-ctr
-%patch713 -p1 -b .ctr-cavs
-%patch714 -p1 -b .kdf-cavs
 # 
 %patch800 -p1 -b .gsskex
 %patch801 -p1 -b .force_krb
@@ -457,19 +456,18 @@ popd
 %scm_setup
 
 autoreconf -fvi
-# we create a dummy ChangeLog here
-echo "please visit https://github.com/bitwiseworks/openssh-portable" > ChangeLog
+# Create a dummy ChangeLog with a GitHub link
+echo "Please visit %{__source_url}/commits/%{__source_rev}" > ChangeLog
 %endif
 
 %build
-%if 0%{?os2_version}
-export LDFLAGS="-Zhigh-mem -Zomf -Zargs-wild -Zargs-resp"
-export LIBS="-lcx"
-%endif
+%if !0%{?os2_version}
 # the -fvisibility=hidden is needed for clean build of the pam_ssh_agent_auth
 # it is needed for lib(open)ssh build too since it is linked to the pam module too
-%if !0%{?os2_version}
 CFLAGS="$RPM_OPT_FLAGS -fvisibility=hidden"; export CFLAGS
+%else
+export LDFLAGS="$LDFLAGS -Zargs-wild -Zargs-resp"
+export LIBS="-lcx"
 %endif
 %if %{pie}
 %ifarch s390 s390x sparc sparcv9 sparc64
@@ -508,15 +506,15 @@ fi
 	--with-default-path=/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin \
 	--with-superuser-path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin \
 %else
-	--with-default-path="/@unixroot/usr/local/bin;/@unixroot/bin;/@unixroot/usr/bin;/@unixroot/usr/local/sbin;/@unixroot/usr/sbin" \
-	--with-superuser-path="/@unixroot/usr/local/sbin;/@unixroot/usr/local/bin;/@unixroot/usr/sbin;/@unixroot/usr/bin" \
+	--with-default-path="%{_root_prefix}/usr/local/bin;%{_bindir};%{_root_prefix}/usr/local/sbin;%{_sbindir}" \
+	--with-superuser-path="%{_root_prefix}/usr/local/sbin;%{_root_prefix}/usr/local/bin;%{_sbindir};%{_bindir}" \
 	--disable-utmp \
 	--disable-utmpx \
 	--disable-wtmp \
 	--disable-wtmpx \
 	--with-pid-dir=%{_var}/run \
 %endif
-	--with-privsep-path=%{_var}/empty/sshd \
+	--with-privsep-path=%{_datadir}/empty.sshd \
 	--disable-strip \
 	--without-zlib-version-check \
 	--with-ssl-engine \
@@ -548,11 +546,7 @@ fi
 perl -pi -e "s|-lcrypto|%{_libdir}/libcrypto.a|g" Makefile
 %endif
 
-%if !0%{?os2_version}
 %make_build
-%else
-make
-%endif
 
 # Define a variable to toggle gnome1/gtk2 building.  This is necessary
 # because RPM doesn't handle nested %%if statements.
@@ -599,7 +593,6 @@ mkdir -p -m755 $RPM_BUILD_ROOT%{_sysconfdir}/ssh
 mkdir -p -m755 $RPM_BUILD_ROOT%{_sysconfdir}/ssh/ssh_config.d
 mkdir -p -m755 $RPM_BUILD_ROOT%{_sysconfdir}/ssh/sshd_config.d
 mkdir -p -m755 $RPM_BUILD_ROOT%{_libexecdir}/openssh
-mkdir -p -m755 $RPM_BUILD_ROOT%{_var}/empty/sshd
 %make_install
 
 %if !0%{?os2_version}
@@ -623,12 +616,12 @@ install -m644 %{SOURCE11} $RPM_BUILD_ROOT/%{_unitdir}/sshd.service
 install -m644 %{SOURCE12} $RPM_BUILD_ROOT/%{_unitdir}/sshd-keygen@.service
 install -m644 %{SOURCE15} $RPM_BUILD_ROOT/%{_unitdir}/sshd-keygen.target
 install -m744 %{SOURCE13} $RPM_BUILD_ROOT/%{_libexecdir}/openssh/sshd-keygen
+%else
+install -m755 %{SOURCE1} $RPM_BUILD_ROOT/%{_sbindir}/openssh-server
 %endif
 install -m755 contrib/ssh-copy-id $RPM_BUILD_ROOT%{_bindir}/
 install contrib/ssh-copy-id.1 $RPM_BUILD_ROOT%{_mandir}/man1/
-%if !0%{?os2_version}
-install -m644 -D %{SOURCE14} $RPM_BUILD_ROOT%{_tmpfilesdir}/%{name}.conf
-%endif
+mkdir -p -m711 $RPM_BUILD_ROOT/%{_datadir}/empty.sshd
 
 %if ! %{no_gnome_askpass}
 install contrib/gnome-ssh-askpass $RPM_BUILD_ROOT%{_libexecdir}/openssh/gnome-ssh-askpass
@@ -656,11 +649,48 @@ perl -pi.bak -e "s|$RPM_BUILD_ROOT||g" $RPM_BUILD_ROOT%{_mandir}/man*/*
 rm -f $RPM_BUILD_ROOT%{_mandir}/man*/*.bak
 %endif
 
+%if 0%{?os2_version}
+# Use internal sftp, see https://github.com/bitwiseworks/rpm-specs/issues/14
+sed -i -E 's/^([[:blank:]]*Subsystem[[:blank:]]+sftp)([[:blank:]].*)?$/\1\tinternal-sftp/' $RPM_BUILD_ROOT%{_sysconfdir}/ssh/sshd_config
+%endif
+
 %if %{pam_ssh_agent}
 pushd pam_ssh_agent_auth-pam_ssh_agent_auth-%{pam_ssh_agent_ver}
 %make_install
 popd
 %endif
+
+%if 0%{?os2_version}
+# Main package WPS objects
+%wps_pkg
+%wps_pkg_folder -t OpenSSH -e DEFAULTVIEW=ICON;ICONVIEW=FLOWED
+%wps_pkg_folder_shadow -d <WP_CONNECTIONSFOLDER>
+%wps_pkg_subfolder docs -t Documentation
+%wps_pkg_readme README
+%wps_pkg_changelog ChangeLog
+%wps_pkg_license LICENCE
+%wps_pkg_subfolder_pop
+# clients package WPS objects
+%wps_pkg clients
+%wps_pkg_shared_folder
+%wps_pkg_text_file_editor config -t %{quote:Edit OpenSSH Config} -f %{_sysconfdir}/ssh/ssh_config
+# server package WPS objects
+%global server_exe %{_sbindir}/openssh-server.exe
+%global wps_extra MINIMIZED=YES;NOAUTOCLOSE=NO
+%wps_pkg server
+%wps_pkg_shared_folder
+%wps_pkg_app start -t %{quote:Start OpenSSH Server} -f %{server_exe} -p start -e %{wps_extra}
+%wps_pkg_app start-log-verbose -t %{quote:Start OpenSSH Server (Log: VERBOSE)} -f %{server_exe} -p %{quote:start --log=VERBOSE} -e %{wps_extra}
+%wps_pkg_app start-log-debug -t %{quote:Start OpenSSH Server (Log: DEBUG)} -f %{server_exe} -p %{quote:start --log=DEBUG} -e %{wps_extra}
+%wps_pkg_app stop -t %{quote:Stop OpenSSH Server} -f %{server_exe} -p stop -e %{wps_extra}
+%wps_pkg_app stop-all -t %{quote:Stop OpenSSH Server (All Instances)} -f %{server_exe} -p stop-all -e %{wps_extra}
+%wps_pkg_app restart -t %{quote:Restart OpenSSH Server} -f %{server_exe} -p restart -e %{wps_extra}
+%wps_pkg_app restart-all -t %{quote:Restart OpenSSH Server (Stop All Instances)} -f %{server_exe} -p restart-all -e %{wps_extra}
+%wps_pkg_app status -t %{quote:Show OpenSSH Status} -f %{server_exe} -p status -e MINIMIZED=NO;NOAUTOCLOSE=YES
+%wps_pkg_app log -t %{quote:View OpenSSH Server Log} -f %{_bindir}/less.exe -p %{quote:-K +F ((%{_var}/log/sshd.log))}
+%wps_pkg_text_file_editor config -t %{quote:Edit OpenSSH Server Config} -f %{_sysconfdir}/ssh/sshd_config
+%endif
+
 %pre
 %if !0%{?os2_version}
 getent group ssh_keys >/dev/null || groupadd -r ssh_keys || :
@@ -677,10 +707,10 @@ groupadd -g %{sshd_uid} -r sshd || :
 %if !0%{?os2_version}
 getent passwd sshd >/dev/null || \
   useradd -c "Privilege-separated SSH" -u %{sshd_uid} -g sshd \
-  -s /sbin/nologin -r -d /var/empty/sshd sshd 2> /dev/null || :
+  -s /sbin/nologin -r -d /usr/share/empty.sshd sshd 2> /dev/null || :
 %else
   useradd -c "Privilege-separated SSH" -u %{sshd_uid} -g sshd \
-  -s /usr/sbin/nologin -r -d /@unixroot/var/empty/sshd sshd 2> /dev/null || :
+  -s /usr/sbin/nologin -r -d %{_datadir}/empty.sshd sshd 2> /dev/null || :
 %endif
 
 %post server
@@ -697,11 +727,21 @@ test -f %{sysconfig_anaconda} && \
   grep -q '^Include /etc/ssh/sshd_config.d/\*.conf' /etc/ssh/sshd_config && \
   echo "PermitRootLogin yes" >> /etc/ssh/sshd_config.d/25-permitrootlogin.conf && \
   rm %{sysconfig_anaconda} || :
+%else
+# Generate default host keys in /etc/ssh (only if missing)
+%{_bindir}/ssh-keygen -A
 %endif
 
 %preun server
 %if !0%{?os2_version}
 %systemd_preun sshd.service sshd.socket
+%else
+# On final removal, stop the server if it is running
+if [ "$1" -eq 0 ] && %{_sbindir}/openssh-server status >/dev/null 2>&1; then
+	echo "Stopping OpenSSH server..."
+  # Kill all running SSHD instances - all server files are about to be gone
+	%{_sbindir}/openssh-server stop-all
+fi
 %endif
 
 %postun server
@@ -709,37 +749,35 @@ test -f %{sysconfig_anaconda} && \
 %systemd_postun_with_restart sshd.service
 %endif
 
+%if 0%{?os2_version}
+%posttrans server
+# Restart the server if it is running
+if %{_sbindir}/openssh-server status >/dev/null 2>&1; then
+	echo "Restarting OpenSSH server..."
+	# Kill all running SSHD instances - otherwise any attempt to start SSHD will
+	# continue to use the in-memory copy of the old binary (see DosReplaceModule)
+	%{_sbindir}/openssh-server restart-all || :
+fi
+%endif
+
 %files
 %license LICENCE
 %doc CREDITS ChangeLog OVERVIEW PROTOCOL* README README.platform README.privsep README.tun README.dns TODO
 %attr(0755,root,root) %dir %{_sysconfdir}/ssh
 %attr(0644,root,root) %config(noreplace) %{_sysconfdir}/ssh/moduli
-%if !0%{?os2_version}
-%attr(0755,root,root) %{_bindir}/ssh-keygen
-%else
-%attr(0755,root,root) %{_bindir}/ssh-keygen.exe
-%endif
+%attr(0755,root,root) %{_bindir}/ssh-keygen%{_exeext}
 %attr(0644,root,root) %{_mandir}/man1/ssh-keygen.1*
 %attr(0755,root,root) %dir %{_libexecdir}/openssh
-%if !0%{?os2_version}
-%attr(2555,root,ssh_keys) %{_libexecdir}/openssh/ssh-keysign
-%else
-%attr(2555,root,ssh_keys) %{_libexecdir}/openssh/ssh-keysign.exe
-%endif
+%attr(2555,root,ssh_keys) %{_libexecdir}/openssh/ssh-keysign%{_exeext}
 %attr(0644,root,root) %{_mandir}/man8/ssh-keysign.8*
+%if 0%{?os2_version}
+%{wps_pkg_manifest}
+%endif
 
 %files clients
-%if !0%{?os2_version}
-%attr(0755,root,root) %{_bindir}/ssh
-%else
-%attr(0755,root,root) %{_bindir}/ssh.exe
-%endif
+%attr(0755,root,root) %{_bindir}/ssh%{_exeext}
 %attr(0644,root,root) %{_mandir}/man1/ssh.1*
-%if !0%{?os2_version}
-%attr(0755,root,root) %{_bindir}/scp
-%else
-%attr(0755,root,root) %{_bindir}/scp.exe
-%endif
+%attr(0755,root,root) %{_bindir}/scp%{_exeext}
 %attr(0644,root,root) %{_mandir}/man1/scp.1*
 %attr(0644,root,root) %config(noreplace) %{_sysconfdir}/ssh/ssh_config
 %dir %attr(0755,root,root) %{_sysconfdir}/ssh/ssh_config.d/
@@ -747,25 +785,13 @@ test -f %{sysconfig_anaconda} && \
 %attr(0644,root,root) %config(noreplace) %{_sysconfdir}/ssh/ssh_config.d/50-redhat.conf
 %endif
 %attr(0644,root,root) %{_mandir}/man5/ssh_config.5*
-%if !0%{?os2_version}
-%attr(0755,root,root) %{_bindir}/ssh-agent
-%attr(0755,root,root) %{_bindir}/ssh-add
-%attr(0755,root,root) %{_bindir}/ssh-keyscan
-%attr(0755,root,root) %{_bindir}/sftp
-%else
-%attr(0755,root,root) %{_bindir}/ssh-agent.exe
-%attr(0755,root,root) %{_bindir}/ssh-add.exe
-%attr(0755,root,root) %{_bindir}/ssh-keyscan.exe
-%attr(0755,root,root) %{_bindir}/sftp.exe
-%endif
+%attr(0755,root,root) %{_bindir}/ssh-agent%{_exeext}
+%attr(0755,root,root) %{_bindir}/ssh-add%{_exeext}
+%attr(0755,root,root) %{_bindir}/ssh-keyscan%{_exeext}
+%attr(0755,root,root) %{_bindir}/sftp%{_exeext}
 %attr(0755,root,root) %{_bindir}/ssh-copy-id
-%if !0%{?os2_version}
-%attr(0755,root,root) %{_libexecdir}/openssh/ssh-pkcs11-helper
-%attr(0755,root,root) %{_libexecdir}/openssh/ssh-sk-helper
-%else
-%attr(0755,root,root) %{_libexecdir}/openssh/ssh-pkcs11-helper.exe
-%attr(0755,root,root) %{_libexecdir}/openssh/ssh-sk-helper.exe
-%endif
+%attr(0755,root,root) %{_libexecdir}/openssh/ssh-pkcs11-helper%{_exeext}
+%attr(0755,root,root) %{_libexecdir}/openssh/ssh-sk-helper%{_exeext}
 %attr(0644,root,root) %{_mandir}/man1/ssh-agent.1*
 %attr(0644,root,root) %{_mandir}/man1/ssh-add.1*
 %attr(0644,root,root) %{_mandir}/man1/ssh-keyscan.1*
@@ -773,16 +799,16 @@ test -f %{sysconfig_anaconda} && \
 %attr(0644,root,root) %{_mandir}/man1/ssh-copy-id.1*
 %attr(0644,root,root) %{_mandir}/man8/ssh-pkcs11-helper.8*
 %attr(0644,root,root) %{_mandir}/man8/ssh-sk-helper.8*
+%if 0%{?os2_version}
+%{wps_pkg_manifest}
+%endif
 
 %files server
-%dir %attr(0711,root,root) %{_var}/empty/sshd
+%dir %attr(0711,root,root) %{_datadir}/empty.sshd
+%attr(0755,root,root) %{_sbindir}/sshd%{_exeext}
+%attr(0755,root,root) %{_libexecdir}/openssh/sftp-server%{_exeext}
 %if !0%{?os2_version}
-%attr(0755,root,root) %{_sbindir}/sshd
-%attr(0755,root,root) %{_libexecdir}/openssh/sftp-server
 %attr(0755,root,root) %{_libexecdir}/openssh/sshd-keygen
-%else
-%attr(0755,root,root) %{_sbindir}/sshd.exe
-%attr(0755,root,root) %{_libexecdir}/openssh/sftp-server.exe
 %endif
 %attr(0644,root,root) %{_mandir}/man5/sshd_config.5*
 %attr(0644,root,root) %{_mandir}/man5/moduli.5*
@@ -799,7 +825,9 @@ test -f %{sysconfig_anaconda} && \
 %attr(0644,root,root) %{_unitdir}/sshd.socket
 %attr(0644,root,root) %{_unitdir}/sshd-keygen@.service
 %attr(0644,root,root) %{_unitdir}/sshd-keygen.target
-%attr(0644,root,root) %{_tmpfilesdir}/openssh.conf
+%else
+%attr(0755,root,root) %{_sbindir}/openssh-server
+%{wps_pkg_manifest}
 %endif
 
 %if !0%{?os2_version}
@@ -816,13 +844,6 @@ test -f %{sysconfig_anaconda} && \
 %attr(0755,root,root) %{_libexecdir}/openssh/ssh-askpass
 %endif
 
-%if !0%{?os2_version}
-%files cavs
-%attr(0755,root,root) %{_libexecdir}/openssh/ctr-cavstest
-%attr(0755,root,root) %{_libexecdir}/openssh/ssh-cavs
-%attr(0755,root,root) %{_libexecdir}/openssh/ssh-cavs_driver.pl
-%endif
-
 %if %{pam_ssh_agent}
 %files -n pam_ssh_agent_auth
 %license pam_ssh_agent_auth-pam_ssh_agent_auth-%{pam_ssh_agent_ver}/OPENSSH_LICENSE
@@ -831,6 +852,16 @@ test -f %{sysconfig_anaconda} && \
 %endif
 
 %changelog
+* Sun Nov 29 2026 Dmitrii Kuminov <coding@dmik.org> 8.4p1-6
+- Build from tag V_8_4_P1-os2-1
+- Resync with Fedora spec at @ 6e1851c (8.4p1-5.2)
+- Use new scm_source URL
+- Add missing BuildRequires
+- Use _exeext for executables
+- Use internal-sftp for sftp connections
+- Install openssh-server script (add exe subpackage for its launcher)
+- Create WPS objects
+
 * Wed Aug 06 2025 Silvan Scherrer <silvan.scherrer@aroa.ch> 8.4p1-5
 - update to vendor version 8.4
 
