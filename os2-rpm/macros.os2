@@ -164,6 +164,9 @@ EOF\
 # Path to OS/2 specific rpm configuration directory containing helper scripts
 %_rpmconfigdir_os2 @RPMCONFIGDIR_OS2@
 
+# System-wide path for RPM-managed WPS data
+%os2_wpsdir @OS2_WPSDIR@
+
 # System-wide path for package-specific WPS object manifests
 %os2_wps_manifestdir @OS2_WPS_MANIFESTDIR@
 

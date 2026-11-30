@@ -1,7 +1,7 @@
 Summary: OS/2 specific RPM macros and scripts
 Name: os2-rpm
 Version: 3.0
-Release: 1%{?dist}
+Release: 2%{?dist}
 License: GPLv2+
 Group: Development/System
 Vendor: bww bitwise works GmbH
@@ -105,11 +105,11 @@ OS/2 specific RPM macros and scripts necessary to build RPM packages for
 the OS/2 operating system.
 
 %global wps_object_statedir %{_localstatedir}/lib/rpm-wps
-%global os2_wpsdir %{_datadir}/os2/wps
 
 # Templated values of macros supplied by our own macros.os2
 # TODO: use %{macrobody:} and remove expansion below once we update to RPM 4.16
 %define _rpmconfigdir_os2_t %%{_rpmconfigdir}/%%{_vendor}
+%define os2_wpsdir_t %%{_datadir}/os2/wps
 %define os2_wps_manifestdir_t %%{os2_wpsdir}/manifests
 %define os2_icondir_t %%{_datadir}/os2/icons
 %define os2_langdir_t %%{_datadir}/os2/lang
@@ -117,6 +117,7 @@ the OS/2 operating system.
 %define os2_helpdir_t %%{_datadir}/os2/help
 # Expand templates for the spec and for bootstrapping macros.os2
 %global _rpmconfigdir_os2 %{expand:%{_rpmconfigdir_os2_t}}
+%global os2_wpsdir %{expand:%{os2_wpsdir_t}}
 %global os2_wps_manifestdir %{expand:%{os2_wps_manifestdir_t}}
 %global os2_icondir %{expand:%{os2_icondir_t}}
 %global os2_langdir %{expand:%{os2_langdir_t}}
@@ -138,6 +139,7 @@ the OS/2 operating system.
 # Bootstrap unexpanded values of macros supplied by our own macros.os2
 %{__sed} \
   -e 's|@RPMCONFIGDIR_OS2@|%{_rpmconfigdir_os2_t}|' \
+  -e 's|@OS2_WPSDIR@|%{os2_wpsdir_t}|' \
   -e 's|@OS2_WPS_MANIFESTDIR@|%{os2_wps_manifestdir_t}|' \
   -e 's|@OS2_ICONDIR@|%{os2_icondir_t}|' \
   -e 's|@OS2_LANGDIR@|%{os2_langdir_t}|' \
@@ -406,6 +408,9 @@ fi
 #------------------------------------------------------------------------
 
 %changelog
+* Sun Nov 29 2026 Dmitrii Kuminov <coding@dmik.org> 3.0-2
+- Add forgotten os2_wpsdir to macros.os2
+
 * Sun Nov 29 2026 Dmitrii Kuminov <coding@dmik.org> 3.0-1
 - Bump minimum rpm version to 4.15.1-10 (package-context addon, _shlibext)
 - Use _rpmmacrodir for macros.d location
