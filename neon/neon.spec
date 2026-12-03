@@ -1,154 +1,183 @@
-# $Revision: 1.101 $, $Date: 2011/05/05 07:42:12 $
-#
-# Conditional build:
-%bcond_without	apidocs		# build and package API docs
-%bcond_with	static_libs	# don't build static libraries
-%bcond_with	kerberos5	# don't build Kerberos V support
-%bcond_with	libproxy	# don't build libproxy support
-
-Summary:	An HTTP and WebDAV client library
-Name:		neon
-Version:	0.30.0
-Release:	1
-License:	LGPL v2+
-Group:		Libraries
-# Source0:	http://www.webdav.org/neon/%{name}-%{version}.tar.gz
-
-%define svn_url     http://svn.netlabs.org/repos/ports/neon/trunk
-%define svn_rev     873
-
-Source: %{name}-%{version}-r%{svn_rev}.zip
-
-BuildRequires: gcc make subversion zip
-
-# Source0-md5:	591e0c82e6979e7e615211b386b8f6bc
-URL:		http://www.webdav.org/neon/
-
-BuildRequires:	autoconf >= 2.58
-BuildRequires:	automake
-%{?with_kerberos5:BuildRequires:	heimdal-devel}
-%{?with_libproxy:BuildRequires:	libproxy-devel}
-BuildRequires:	libtool >= 2.4
-BuildRequires:	expat-devel
-BuildRequires:	openssl-devel >= 0.9.7d
-BuildRequires:	pkgconfig
-BuildRequires:	zlib-devel
-BuildRoot:	%{tmpdir}/%{name}-%{version}-root-%(id -u -n)
-
-%description
-neon is an HTTP and WebDAV client library, with a C interface.
-Featuring:
- - High-level interface to HTTP and WebDAV methods (PUT, GET, HEAD
-   etc).
- - Low-level interface to HTTP request handling, to allow implementing
-   new methods easily.
- - HTTP/1.1 and HTTP/1.0 persistent connections.
- - RFC2617 basic and digest authentication (including auth-int,
-   md5-sess).
- - Proxy support (including basic/digest authentication).
- - Generic WebDAV 207 XML response handling mechanism.
- - XML parsing using the expat or libxml parsers.
- - Easy generation of error messages from 207 error responses.
- - WebDAV resource manipulation: MOVE, COPY, DELETE, MKCOL.
- - WebDAV metadata support: set and remove properties, query any set of
-   properties (PROPPATCH/PROPFIND).
-
-%package devel
-Summary:	Header files for neon
-Group:		Development/Libraries
-Requires:	%{name} = %{version}-%{release}
-%{?with_kerberos5:Requires:	heimdal-devel}
-%{?with_libproxy:Requires:	libproxy-devel}
-Requires:	expat-devel
-Requires:	openssl-devel >= 0.9.7c
-
-%description devel
-C header files for the neon library.
-
-%package static
-Summary:	Static libraries for neon
-Group:		Development/Libraries
-Requires:	%{name}-devel = %{version}-%{release}
-
-%description static
-Static neon libraries.
-
-%package apidocs
-Summary:	neon API documentation
-Group:		Documentation
-
-%description apidocs
-API and internal documentation for neon library.
-
-%prep
-%if %(sh -c 'if test -f "%{_sourcedir}/%{name}-%{version}-r%{svn_rev}.zip" ; then echo 1 ; else echo 0 ; fi')
-%setup -q
+%if !0%{?os2_version}
+%bcond tests 1
+%bcond pkcs11 %[0%{?fedora} < 43 && %{undefined rhel}]
+%bcond libproxy %{undefined rhel}
 %else
-%setup -n "%{name}-%{version}" -Tc
-svn export -r %{svn_rev} %{svn_url} . --force
-rm -f "%{_sourcedir}/%{name}-%{version}-r%{svn_rev}.zip"
-(cd .. && zip -SrX9 "%{_sourcedir}/%{name}-%{version}-r%{svn_rev}.zip" "%{name}-%{version}")
+%bcond tests 0
+%bcond pkcs11 0
+%bcond libproxy 0
 %endif
 
-%build
-export LIBS="-lpthread"
-export NEON_LIBS="-lintl -lpthread"
-./autogen.sh
-%configure \
-	--enable-shared \
-	--with-ssl \
-	--enable-threadsafe-ssl=posix \
-	%{!?with_static_libs:--disable-static} \
-	%{!?with_kerberos5:--without-gssapi} \
-	%{!?with_libproxy:--without-libproxy}
+# Disable automatic .la file removal
+%global __brp_remove_la_files %nil
 
-%{__make} %{?_smp_mflags}
+Summary: HTTP and WebDAV client library
+Name: neon
+Version: 0.37.1
+%if !0%{?os2_version}
+Release: %autorelease
+%else
+Release: 1%{?dist}
+%endif
+License: LGPL-2.0-or-later
+URL: https://notroj.github.io/neon/
+%if !0%{?os2_version}
+Source0: https://notroj.github.io/neon/neon-%{version}.tar.gz
+Patch0: neon-0.34.0-multilib.patch
+%else
+Vendor: bww bitwise works GmbH
+%scm_source github https://github.com/bitwiseworks/%{name}-os2 %{version}-os2
+# DEF files to create forwarders for version 0.30 (the dll name was wrong there)
+Source10: neon30.def
+%endif
+
+%if !0%{?os2_version}
+BuildRequires: expat-devel, openssl-devel, zlib-devel, krb5-devel
+BuildRequires: pkgconfig, make, gcc, libntlm-devel
+%else
+BuildRequires: expat-devel, openssl-devel, zlib-devel
+BuildRequires: pkgconfig, make, gcc
+%endif
+%if %{with pkcs11}
+BuildRequires: pakchois-devel
+%endif
+%if %{with libproxy}
+BuildRequires: libproxy-devel
+%endif
+%if %{with tests}
+# SSL tests require openssl binary, PKCS#11 testing need certutil
+BuildRequires: /usr/bin/perl, /usr/bin/openssl, /usr/bin/certutil
+%endif
+
+%description
+neon is an HTTP and WebDAV client library, with a C interface;
+providing a high-level interface to HTTP and WebDAV methods along
+with a low-level interface for HTTP request handling.  neon
+supports persistent connections, proxy servers, Basic, Digest and
+Kerberos authentication, and has complete SSL/TLS support.
+
+%package devel
+Summary: Development libraries and C header files for the neon library
+Requires: neon = %{version}-%{release}, openssl-devel, zlib-devel, expat-devel
+Requires: pkgconfig
+# Documentation is GPLv2+
+License: LGPL-2.0-or-later AND GPL-2.0-or-later
+
+%description devel
+The development library for the C language HTTP and WebDAV client library.
+
+%if 0%{?os2_version}
+%debug_package
+%endif
+
+%prep
+%if !0%{?os2_version}
+%autosetup -p1 -S gendiff
+%else
+%scm_setup
+
+# Prepare forwarder DLLs.
+for m in %{SOURCE10}; do
+  cp ${m} .
+done
+
+# create a .version file for configure.in
+if test ! -f .version; then
+   # Building from SVN rather than in a release
+   echo %{version}-%{release} > .version
+   # for the documentation:
+   date +"%e %B %Y" | tr -d '\n' > doc/date.xml
+   echo %{version}-%{release} > doc/version.xml
+fi
+autoreconf -fvi
+%endif
+
+# prevent installation of HTML docs
+sed -i '/^install-docs/s/install-html//' Makefile.in
+
+%build
+%if 0%{?os2_version}
+export LDFLAGS="$LDFLAGS -Zargs-wild -Zargs-resp -lcx"
+export LIBS="-lcx"
+# Set BUILDLEVEL to be embedded to all DLLs built with Libtool.
+export LT_BUILDLEVEL="@#%{vendor}:%{version}-%{release}#@##1## `LANG=C date +'%%d %%b %%Y %%H:%%M:%%S'`     `uname -n`::::0::"
+%endif
+%configure --with-expat --enable-shared --disable-static \
+        --enable-warnings \
+        --with-ssl=openssl --enable-threadsafe-ssl=posix \
+%ifarch s390x
+        --without-libntlm \
+%endif
+%if %{with libproxy}
+        --with-libproxy \
+%else
+        --without-libproxy \
+%endif
+%if %{with pkcs11}
+        --with-pakchois
+%else
+        --without-pakchois
+%endif
+%make_build
+%if 0%{?os2_version}
+make docs
+make compile-gmo
+%endif
 
 %install
 rm -rf $RPM_BUILD_ROOT
+%make_install
 
-%{__make} install \
-	DESTDIR=$RPM_BUILD_ROOT
-
-#%find_lang %{name}
-
-%clean
-rm -rf $RPM_BUILD_ROOT
-
-#%post	-p /sbin/ldconfig
-#%postun	-p /sbin/ldconfig
-
-%files
-# -f %{name}.lang
-%defattr(644,root,root,755)
-%doc AUTHORS BUGS ChangeLog NEWS README THANKS TODO
-%attr(755,root,root) %{_libdir}/neon*.dll
-%{_usr}/share/locale/*
-
-%files devel
-%defattr(644,root,root,755)
-%doc doc/*.txt
-%attr(755,root,root) %{_bindir}/neon-config
-%attr(755,root,root) %{_libdir}/neon*_dll.a
-%{_libdir}/libneon.la
-%{_libdir}/pkgconfig/neon.pc
-%{_includedir}/neon
-%{_mandir}/man1/neon-config.1*
-%{_mandir}/man3/ne_*.3*
-%{_mandir}/man3/neon.3*
-
-%if %{with static_libs}
-%files static
-%defattr(644,root,root,755)
-%{_libdir}/neon_s.a
+%if 0%{?os2_version}
+# Generate & install forwarder DLLs.
+gcc -Zomf -Zdll -nostdlib neon30.def -l%{buildroot}%{_libdir}/neon27.dll -lend -o $RPM_BUILD_ROOT/%{_libdir}/neon30.dll
 %endif
 
-%if %{with apidocs}
-%files apidocs
-%defattr(644,root,root,755)
-%doc doc/html/*
+sed -ri "/^dependency_libs/{s,-l[^ ']*,,g}" \
+      $RPM_BUILD_ROOT%{_libdir}/libneon.la
+
+%find_lang %{name}
+
+%if %{with tests}
+%check
+export TEST_QUIET=0
+if make %{?_smp_mflags} check; then
+    : PASS
+else
+    : FAIL
+    cat test/child.log || true
+    cat test/debug.log || true
+    exit 1
+fi
+%endif
+
+%if !%{?os2_version}
+%ldconfig_scriptlets
+%endif
+
+%files -f %{name}.lang
+%doc AUTHORS src/COPYING.LIB NEWS README* THANKS
+%if !%{?os2_version}
+%{_libdir}/*.so.*
+%else
+%{_libdir}/*.dll
+%endif
+
+%files devel
+%{_bindir}/*
+%{_includedir}/*
+%{_libdir}/pkgconfig/neon.pc
+%{_mandir}/man1/*
+%{_mandir}/man3/*
+%{_libdir}/*.*a
+%if !%{?os2_version}
+%{_libdir}/*.so
 %endif
 
 %changelog
+* Thu Dec 03 2026 Silvan Scherrer <silvan.scherrer@aroa.ch> 0.37.1-1
+- updated neon to 0.37.1
+- resync spec with fedora version
+
 * Tue Sep 23 2014 Silvan Scherrer <silvan.scherrer@aroa.ch> 0.30.0-1
 - updated neon to 0.30.0
